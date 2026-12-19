@@ -373,3 +373,14 @@ textarea { padding: 10px 12px; line-height: 1.6; resize: vertical; }
   background: var(--sand);
   border-top: 1px solid var(--hairline);
 }
+
+/* الأسعار */
+.price-row { display: grid; grid-template-columns: 1fr 88px auto 30px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
+.price-row:last-child { border-bottom: 0; }
+.price-row input { min-height: 42px; padding: 0 10px; font-size: 15px; }
+.price-row .price-val { text-align: center; font-weight: 700; }
+.price-unit { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+.price-row .row-del { width: 30px; height: 42px; }
+
+.calc-price { margin: 2px 0 0; font-size: 18px; font-weight: 700; color: var(--teal-ink); }
+.calc-bar-price { font-size: 15px; font-weight: 700; color: var(--teal-ink); }
