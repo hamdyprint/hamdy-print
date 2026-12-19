@@ -1,0 +1,1936 @@
+/* حمدي برنت — لوحة شغل المطبعة
+   النهارده · الشغل · الحاسبة · العملاء · الفلوس. البيانات على الجهاز. */
+
+(function () {
+  'use strict';
+
+  var KEY = 'hamdyprint.v1';
+  var BUILD = '10';
+
+  var STATUSES = [
+    { key: 'new', label: 'جديد', tone: 'grey' },
+    { key: 'work', label: 'شغال', tone: 'orange' },
+    { key: 'ready', label: 'جاهز', tone: 'teal' },
+    { key: 'done', label: 'اتسلّم', tone: 'green' }
+  ];
+
+  var NEXT = { new: 'work', work: 'ready', ready: 'done', done: null };
+  var NEXT_LABEL = { new: 'ابدأ الشغل', work: 'خلصت', ready: 'اتسلّم' };
+
+  var TYPES = ['رول أب', 'بوب أب', 'بانر', 'فينيل', 'استيكر', 'كانفس', 'طباعة وقطع', 'أخرى'];
+
+  var MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  var WEEKDAYS = ['الأحد', 'الاتنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+  var DEFAULT_MATERIALS = ['فليكس', 'بانر', 'استيكر', 'كانفاس', 'فوم بورد', 'أكريليك', 'فينيل'];
+  var DEFAULT_PRODUCTS = ['رول أب بانر 1×2', 'رول أب جلوسي 1×2', 'ستاند X', 'بوبر', 'بوب أب', 'مشبك أرضي', 'بانر بعيون', 'فينيل أرضي'];
+  var DEFAULT_FINISHES = ['لحام', 'عيون', 'قص', 'كابوليتش', 'بادج', 'تركيب'];
+  var EXTRA_FINISHES = ['لامينيشن', 'عيون وشرشوبة'];
+
+  /* ---------- تخزين ---------- */
+
+  var storageOk = true;
+
+  function uid(prefix) {
+    return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function defaultMaterials() {
+    return DEFAULT_MATERIALS.map(function (name) { return { id: uid('p'), name: name, price: '' }; });
+  }
+
+  function defaultProducts() {
+    return DEFAULT_PRODUCTS.map(function (name) { return { id: uid('d'), name: name, price: '' }; });
+  }
+
+  function defaultFinishes() {
+    return DEFAULT_FINISHES.map(function (name) { return { id: uid('f'), name: name, price: '' }; });
+  }
+
+  function calcRow() {
+    return { id: uid('c'), w: '', h: '', qty: '1' };
+  }
+
+  function blankDb() {
+    return {
+      v: 2,
+      seq: { year: new Date().getFullYear(), n: 0 },
+      customers: [],
+      jobs: [],
+      prices: defaultMaterials(),
+      products: defaultProducts(),
+      finishes: defaultFinishes(),
+      minCharge: '',
+      salesNames: [],
+      calc: [calcRow()],
+      calcMaterial: '',
+      calcUnit: 'cm',
+      calcMode: 'material',
+      calcProduct: '',
+      calcQty: '1'
+    };
+  }
+
+  function str(value) {
+    return value == null ? '' : String(value);
+  }
+
+  function normFinish(item) {
+    if (typeof item === 'string') return { name: item, price: '' };
+    if (item && typeof item === 'object') return { name: str(item.name), price: str(item.price) };
+    return null;
+  }
+
+  function normPrices(list, defaults) {
+    if (!Array.isArray(list) || !list.length) return defaults();
+    return list.map(function (item) {
+      return { id: item.id || uid('x'), name: str(item.name), price: str(item.price) };
+    });
+  }
+
+  function ensureNames(list, names) {
+    names.forEach(function (name) {
+      var has = false;
+      for (var i = 0; i < list.length; i++) if (str(list[i].name).trim() === name) has = true;
+      if (!has) list.push({ id: uid('x'), name: name, price: '' });
+    });
+    return list;
+  }
+
+  function mapStatus(status) {
+    if (status === 'done') return 'done';
+    if (status === 'ready') return 'ready';
+    if (status === 'cancel') return 'cancel';
+    if (status === 'new') return 'new';
+    if (status === 'design' || status === 'approve' || status === 'print' || status === 'finish') return 'work';
+    return 'new';
+  }
+
+  function normalize(raw) {
+    if (Array.isArray(raw)) raw = { jobs: raw };
+
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.jobs)) return blankDb();
+
+    var prices = normPrices(raw.prices, defaultMaterials);
+    var products = normPrices(raw.products, defaultProducts);
+    var finishes = normPrices(raw.finishes, defaultFinishes);
+
+    if (!raw.v10) {
+      ensureNames(products, DEFAULT_PRODUCTS);
+      ensureNames(finishes, DEFAULT_FINISHES.concat(EXTRA_FINISHES));
+    }
+
+    var customers = Array.isArray(raw.customers) ? raw.customers.map(function (item) {
+      return { id: item.id || uid('c'), name: str(item.name), phone: str(item.phone), sales: str(item.sales), createdAt: item.createdAt || Date.now() };
+    }) : [];
+
+    var salesNames = Array.isArray(raw.salesNames) ? raw.salesNames.filter(Boolean).map(str) : [];
+
+    var year = new Date().getFullYear();
+    var seq = raw.seq && typeof raw.seq === 'object' ? { year: raw.seq.year || year, n: raw.seq.n || 0 } : { year: year, n: 0 };
+
+    var jobs = raw.jobs.map(function (job) {
+      var mode = job.mode === 'product' ? 'product' : 'material';
+      var finish = Array.isArray(job.finish) ? job.finish.map(normFinish).filter(Boolean) : [];
+      var priceManual = !!job.priceManual || job.priceEdited === true || num(job.price) > 0;
+      var out = {
+        id: job.id || uid('j'),
+        no: str(job.no),
+        customerId: str(job.customerId),
+        sales: str(job.sales),
+        type: str(job.type),
+        desc: str(job.title || job.desc),
+        status: mapStatus(job.status),
+        mode: mode,
+        size: mode === 'product' ? '' : str(job.size),
+        qty: job.qty == null || job.qty === '' ? '1' : str(job.qty),
+        unit: job.unit === 'm' ? 'm' : 'cm',
+        material: str(job.material),
+        productId: str(job.productId),
+        productName: str(job.productName),
+        finish: finish,
+        price: str(job.price),
+        priceManual: priceManual,
+        discount: str(job.discount),
+        deposit: str(job.deposit),
+        paid: str(job.paid),
+        start: str(job.start),
+        due: str(job.due || job.deadline),
+        note: str(job.note),
+        photo: str(job.photo),
+        createdAt: job.createdAt || Date.now(),
+        updatedAt: job.updatedAt || job.createdAt || Date.now()
+      };
+      if (mode === 'product' && !out.productName && out.productId) {
+        var product = null;
+        for (var i = 0; i < products.length; i++) if (products[i].id === out.productId) product = products[i];
+        if (product) out.productName = product.name;
+      }
+      if (out.sales && salesNames.indexOf(out.sales) === -1) salesNames.push(out.sales);
+      return out;
+    });
+
+    jobs.sort(function (a, b) { return a.createdAt - b.createdAt; });
+    jobs.forEach(function (job) {
+      if (!job.no) {
+        seq.n += 1;
+        job.no = seq.year + '-' + ('00' + seq.n).slice(-3);
+      } else {
+        var parts = job.no.split('-');
+        var n = parseInt(parts[1], 10);
+        if (n > seq.n) seq.n = n;
+      }
+    });
+
+    return {
+      v: 2,
+      v10: true,
+      seq: seq,
+      customers: customers,
+      jobs: jobs,
+      prices: prices,
+      products: products,
+      finishes: finishes,
+      minCharge: str(raw.minCharge),
+      salesNames: salesNames,
+      calc: Array.isArray(raw.calc) && raw.calc.length ? raw.calc.map(function (row) {
+        return { id: row.id || uid('c'), w: str(row.w), h: str(row.h), qty: row.qty == null || row.qty === '' ? '1' : str(row.qty) };
+      }) : [calcRow()],
+      calcMaterial: str(raw.calcMaterial),
+      calcUnit: raw.calcUnit === 'm' ? 'm' : 'cm',
+      calcMode: raw.calcMode === 'product' ? 'product' : 'material',
+      calcProduct: str(raw.calcProduct),
+      calcQty: raw.calcQty == null || raw.calcQty === '' ? '1' : str(raw.calcQty)
+    };
+  }
+
+  function load() {
+    try {
+      var raw = localStorage.getItem(KEY);
+      if (!raw) return blankDb();
+      return normalize(JSON.parse(raw));
+    } catch (error) {
+      storageOk = false;
+      return blankDb();
+    }
+  }
+
+  var db = load();
+
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(db));
+      storageOk = true;
+    } catch (error) {
+      storageOk = false;
+      toast('مساحة التخزين اتملّت. امسح صورة قديمة من شغل قديم.');
+    }
+  }
+
+  var saveTimer = null;
+
+  function scheduleSave() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      save();
+    }, 400);
+  }
+
+  /* ---------- أدوات ---------- */
+
+  function esc(value) {
+    return str(value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function normalizeDigits(value) {
+    return str(value)
+      .replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+      .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); })
+      .replace(/[\u066B\u060C]/g, '.')
+      .replace(/\u066C/g, '');
+  }
+
+  function num(value) {
+    var n = parseFloat(normalizeDigits(value).replace(/,/g, '.'));
+    return isFinite(n) ? n : 0;
+  }
+
+  function fmt(n) {
+    return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+
+  function money(n) {
+    return Math.round(n).toLocaleString('en-US');
+  }
+
+  function parseSize(text) {
+    var match = str(text).match(/(\d+(?:[.,]\d+)?)\s*(?:سم)?\s*[×xX*]\s*(\d+(?:[.,]\d+)?)/);
+    if (!match) return null;
+    var w = num(match[1]);
+    var h = num(match[2]);
+    if (w <= 0 || h <= 0) return null;
+    return { w: w, h: h };
+  }
+
+  function areaOf(sizeText, qty, unit) {
+    var parsed = parseSize(sizeText);
+    if (!parsed) return 0;
+    var area = unit === 'm' ? parsed.w * parsed.h : (parsed.w * parsed.h) / 10000;
+    return area * (qty || 1);
+  }
+
+  function statusOf(key) {
+    for (var i = 0; i < STATUSES.length; i++) if (STATUSES[i].key === key) return STATUSES[i];
+    if (key === 'cancel') return { key: 'cancel', label: 'ملغي', tone: 'grey' };
+    return STATUSES[0];
+  }
+
+  function isOpen(job) {
+    return job.status !== 'done' && job.status !== 'cancel';
+  }
+
+  function customerById(id) {
+    for (var i = 0; i < db.customers.length; i++) if (db.customers[i].id === id) return db.customers[i];
+    return null;
+  }
+
+  function customerName(id) {
+    var customer = customerById(id);
+    return customer ? customer.name : '';
+  }
+
+  function priceOf(name) {
+    var key = str(name).trim();
+    if (!key) return 0;
+    for (var i = 0; i < db.prices.length; i++) if (str(db.prices[i].name).trim() === key) return num(db.prices[i].price);
+    return 0;
+  }
+
+  function productOf(id) {
+    for (var i = 0; i < db.products.length; i++) if (db.products[i].id === id) return db.products[i];
+    return null;
+  }
+
+  function finishOf(name) {
+    for (var i = 0; i < db.finishes.length; i++) if (str(db.finishes[i].name).trim() === str(name).trim()) return db.finishes[i];
+    return null;
+  }
+
+  function jobArea(job) {
+    if (job.mode === 'product') return 0;
+    return areaOf(job.size, num(job.qty) || 1, job.unit);
+  }
+
+  function jobFinishes(job) {
+    var qty = num(job.qty) || 1;
+    return (job.finish || []).reduce(function (sum, f) { return sum + num(f.price) * qty; }, 0);
+  }
+
+  function jobBase(job) {
+    var qty = num(job.qty) || 1;
+    if (job.mode === 'product') {
+      var product = productOf(job.productId);
+      return product ? num(product.price) * qty : 0;
+    }
+    return jobArea(job) * priceOf(job.material);
+  }
+
+  function jobComputed(job) {
+    var total = jobBase(job) + jobFinishes(job);
+    var min = num(db.minCharge);
+    if (total > 0 && min > 0 && total < min) total = min;
+    return Math.round(total);
+  }
+
+  function jobTotal(job) {
+    if (job.priceManual && num(job.price) > 0) return num(job.price);
+    var computed = jobComputed(job);
+    return computed > 0 ? computed : num(job.price);
+  }
+
+  function jobPaid(job) {
+    return num(job.deposit) + num(job.paid);
+  }
+
+  function jobBalance(job) {
+    return jobTotal(job) - num(job.discount) - jobPaid(job);
+  }
+
+  function todayISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  function addDaysISO(n) {
+    var d = new Date();
+    d.setDate(d.getDate() + n);
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  function parseISO(iso) {
+    if (!iso) return null;
+    var parts = str(iso).split('-');
+    var y = parseInt(parts[0], 10);
+    var m = parseInt(parts[1], 10);
+    var d = parseInt(parts[2], 10);
+    if (!y || !m || !d) return null;
+    return { y: y, m: m, d: d };
+  }
+
+  function fmtDate(iso) {
+    var p = parseISO(iso);
+    if (!p) return '';
+    var thisYear = new Date().getFullYear();
+    return p.d + ' ' + MONTHS[p.m - 1] + (p.y === thisYear ? '' : ' ' + p.y);
+  }
+
+  function daysLeft(iso) {
+    var p = parseISO(iso);
+    if (!p) return null;
+    var now = new Date();
+    var today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((Date.UTC(p.y, p.m - 1, p.d) - today) / 86400000);
+  }
+
+  function daysWord(n) {
+    if (n === 1) return 'يوم';
+    if (n === 2) return 'يومين';
+    return n <= 10 ? n + ' أيام' : n + ' يوم';
+  }
+
+  function dueText(job) {
+    var d = daysLeft(job.due);
+    if (d === null) return 'من غير ميعاد';
+    if (d < 0) return 'متأخر ' + daysWord(Math.abs(d));
+    if (d === 0) return 'النهاردة';
+    if (d === 1) return 'بكره';
+    return 'بعد ' + daysWord(d);
+  }
+
+  function phoneDigits(phone) {
+    var digits = str(phone).replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.indexOf('00') === 0) digits = digits.slice(2);
+    if (digits.charAt(0) === '0') digits = '20' + digits.slice(1);
+    return digits;
+  }
+
+  function toast(text) {
+    var old = document.querySelector('.toast');
+    if (old) old.remove();
+    var node = document.createElement('div');
+    node.className = 'toast';
+    node.textContent = text;
+    document.body.appendChild(node);
+    setTimeout(function () { node.remove(); }, 2400);
+  }
+
+  function nextNo() {
+    var year = new Date().getFullYear();
+    if (!db.seq || db.seq.year !== year) db.seq = { year: year, n: 0 };
+    db.seq.n += 1;
+    return year + '-' + ('00' + db.seq.n).slice(-3);
+  }
+
+  /* ---------- حالة الواجهة ---------- */
+
+  var ui = {
+    tab: 'today',
+    sheet: null,
+    query: '',
+    boardStatus: 'work',
+    boardFilter: 'all',
+    customer: null,
+    priceTouched: false,
+    confirmDelete: false
+  };
+
+  var view = document.getElementById('view');
+  var sheetHost = document.getElementById('sheet');
+  var sub = document.getElementById('sub');
+  var tabbar = document.getElementById('tabbar');
+
+  /* ---------- صف الشغل ---------- */
+
+  function jobRow(job) {
+    var status = statusOf(job.status);
+    var name = customerName(job.customerId) || 'بدون اسم';
+    var qty = num(job.qty) || 0;
+    var balance = jobBalance(job);
+    var total = jobTotal(job);
+
+    var meta = [];
+    if (job.type) meta.push(esc(job.type));
+    if (job.size) meta.push(esc(job.size));
+    if (qty) meta.push(qty + ' قطعة');
+    if (job.mode === 'product' && job.productName) meta.unshift(esc(job.productName));
+
+    var html = '<button type="button" class="job-row" data-act="open-job" data-id="' + job.id + '">';
+    html += '<div class="row-top"><span class="row-client">' + esc(name) + '</span><span class="chip ' + status.tone + '">' + esc(status.label) + '</span></div>';
+    if (job.desc) html += '<p class="row-desc">' + esc(job.desc) + '</p>';
+    if (meta.length) html += '<p class="row-meta">' + meta.join(' · ') + '</p>';
+    html += '<div class="row-bottom"><span class="row-no">' + esc(job.no) + '</span>';
+    if (total > 0) html += '<span class="row-money">' + money(total) + ' ج.م</span>';
+    if (balance > 0) html += '<span class="row-owed">باقي ' + money(balance) + '</span>';
+    html += '<span class="row-due">' + esc(dueText(job)) + '</span></div>';
+    html += '</button>';
+    return html;
+  }
+  /* ---------- النهارده ---------- */
+
+  function sortedOpen(jobs) {
+    return jobs.slice().sort(function (a, b) {
+      var da = daysLeft(a.due);
+      var dbb = daysLeft(b.due);
+      var ka = da === null ? 99999 : da;
+      var kb = dbb === null ? 99999 : dbb;
+      if (ka !== kb) return ka - kb;
+      return b.createdAt - a.createdAt;
+    });
+  }
+
+  function renderToday() {
+    var now = new Date();
+    var open = db.jobs.filter(isOpen);
+    var late = open.filter(function (job) { var d = daysLeft(job.due); return d !== null && d < 0; });
+    var dueToday = open.filter(function (job) { return daysLeft(job.due) === 0; });
+    var ready = db.jobs.filter(function (job) { return job.status === 'ready'; });
+    var list = sortedOpen(open);
+
+    var html = '';
+    if (!storageOk) html += '<p class="warn">متصفح الجهاز رافض يحفظ البيانات. جرّب تفتح التطبيق من الشاشة الرئيسية تاني.</p>';
+    html += '<div class="today-head"><p class="today-date">' + WEEKDAYS[now.getDay()] + ' ' + fmtDate(todayISO()) + '</p><h2>النهارده</h2></div>';
+
+    html += '<div class="stats">';
+    html += '<button type="button" class="stat' + (late.length ? ' alert' : '') + '" data-act="go-board" data-filter="late"><b>' + late.length + '</b><span>متأخر</span></button>';
+    html += '<button type="button" class="stat" data-act="go-board" data-filter="today"><b>' + dueToday.length + '</b><span>النهارده</span></button>';
+    html += '<button type="button" class="stat" data-act="go-board" data-status="ready"><b>' + ready.length + '</b><span>جاهز للتسليم</span></button>';
+    html += '</div>';
+
+    html += '<div class="section-head"><h2>الشغل المفتوح</h2><span class="count">' + open.length + ' شغلانة</span></div>';
+    if (!list.length) {
+      html += '<div class="empty"><p class="t">مفيش شغل مفتوح</p><p class="d">اضغط «+» وسجّل أول شغلانة.</p></div>';
+    } else {
+      html += '<div class="stack">' + list.map(jobRow).join('') + '</div>';
+    }
+
+    view.innerHTML = html;
+  }
+
+  /* ---------- الشغل ---------- */
+
+  function renderBoard() {
+    var counts = {};
+    STATUSES.forEach(function (s) { counts[s.key] = 0; });
+    counts.cancel = 0;
+    db.jobs.forEach(function (job) {
+      if (counts[job.status] == null) counts[job.status] = 0;
+      counts[job.status] += 1;
+      if (job.status === 'cancel') counts.done += 1;
+    });
+
+    var html = '<div class="section-head"><h2>الشغل</h2><span class="count">' + db.jobs.length + ' شغلانة</span></div>';
+    html += '<input type="search" id="q" placeholder="ابحث بالعميل أو الموبايل أو رقم الشغل" value="' + esc(ui.query) + '">';
+
+    html += '<div class="chips" id="boardStatus">';
+    STATUSES.forEach(function (s) {
+      html += '<button type="button" class="tag' + (ui.boardStatus === s.key ? ' on' : '') + '" data-status="' + s.key + '">' + s.label + ' <b>' + (counts[s.key] || 0) + '</b></button>';
+    });
+    html += '</div>';
+
+    html += '<div class="chips small" id="boardFilter">';
+    [['all', 'الكل'], ['late', 'متأخر'], ['today', 'النهارده']].forEach(function (pair) {
+      html += '<button type="button" class="tag' + (ui.boardFilter === pair[0] ? ' on' : '') + '" data-filter="' + pair[0] + '">' + pair[1] + '</button>';
+    });
+    html += '</div>';
+
+    html += '<div id="boardList" class="stack"></div>';
+    view.innerHTML = html;
+    renderBoardList();
+
+    var q = document.getElementById('q');
+    q.addEventListener('input', function () {
+      ui.query = q.value;
+      renderBoardList();
+    });
+    document.getElementById('boardStatus').addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-status]');
+      if (!btn) return;
+      ui.boardStatus = btn.getAttribute('data-status');
+      renderBoard();
+    });
+    document.getElementById('boardFilter').addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-filter]');
+      if (!btn) return;
+      ui.boardFilter = btn.getAttribute('data-filter');
+      renderBoard();
+    });
+  }
+
+  function renderBoardList() {
+    var box = document.getElementById('boardList');
+    if (!box) return;
+    var term = ui.query.trim().toLowerCase();
+    var jobs = db.jobs.filter(function (job) {
+      if (ui.boardStatus === 'done') { if (job.status !== 'done' && job.status !== 'cancel') return false; }
+      else if (job.status !== ui.boardStatus) return false;
+      var d = daysLeft(job.due);
+      if (ui.boardFilter === 'late' && !(d !== null && d < 0)) return false;
+      if (ui.boardFilter === 'today' && d !== 0) return false;
+      if (!term) return true;
+      var customer = customerById(job.customerId);
+      var hay = [customer ? customer.name : '', customer ? customer.phone : '', job.no, job.desc, job.type, job.size, job.material, job.productName, job.note]
+        .join(' ').toLowerCase();
+      return hay.indexOf(term) !== -1;
+    }).sort(function (a, b) { return b.createdAt - a.createdAt; });
+
+    if (!jobs.length) {
+      box.innerHTML = '<div class="empty"><p class="t">مفيش شغل هنا</p><p class="d">' + (term ? 'جرّب كلمة تانية أو غيّر الحالة.' : 'غيّر الحالة من فوق.') + '</p></div>';
+      return;
+    }
+    box.innerHTML = jobs.map(jobRow).join('');
+  }
+
+  /* ---------- العملاء ---------- */
+
+  function customerStats(customer) {
+    var jobs = db.jobs.filter(function (job) { return job.customerId === customer.id; });
+    var total = 0;
+    var balance = 0;
+    var last = 0;
+    jobs.forEach(function (job) {
+      if (job.status !== 'cancel') {
+        total += jobTotal(job);
+        var b = jobBalance(job);
+        if (b > 0) balance += b;
+      }
+      if (job.createdAt > last) last = job.createdAt;
+    });
+    return { jobs: jobs, total: total, balance: balance, last: last };
+  }
+
+  function renderCustomers() {
+    var list = db.customers.slice().sort(function (a, b) {
+      var sa = customerStats(a);
+      var sb = customerStats(b);
+      if (sa.last !== sb.last) return sb.last - sa.last;
+      return a.name.localeCompare(b.name);
+    });
+
+    var html = '<div class="section-head"><h2>العملاء</h2><span class="count">' + db.customers.length + ' عميل</span></div>';
+    if (!list.length) {
+      html += '<div class="empty"><p class="t">مفيش عملاء لسه</p><p class="d">أول شغلانة تحفظها بتضيف العميل هنا لوحده.</p></div>';
+    } else {
+      html += '<div class="stack">';
+      list.forEach(function (customer) {
+        var stats = customerStats(customer);
+        html += '<button type="button" class="cust-row" data-act="open-customer" data-id="' + customer.id + '">';
+        html += '<div class="row-top"><span class="row-client">' + esc(customer.name) + '</span>';
+        if (stats.balance > 0) html += '<span class="row-owed">باقي ' + money(stats.balance) + '</span>';
+        html += '</div>';
+        if (customer.phone) html += '<p class="row-meta">' + esc(customer.phone) + '</p>';
+        html += '<p class="row-meta">' + stats.jobs.length + ' شغلانة · إجمالي ' + money(stats.total) + ' ج.م' + (stats.last ? ' · آخر شغل ' + fmtDate(new Date(stats.last).toISOString().slice(0, 10)) : '') + '</p>';
+        html += '</button>';
+      });
+      html += '</div>';
+    }
+    view.innerHTML = html;
+  }
+
+  function openCustomer(id) {
+    ui.customer = id;
+    renderCustomerSheet();
+  }
+
+  function renderCustomerSheet() {
+    var customer = customerById(ui.customer);
+    if (!customer) { sheetHost.innerHTML = ''; return; }
+    var stats = customerStats(customer);
+    var jobs = stats.jobs.slice().sort(function (a, b) { return b.createdAt - a.createdAt; });
+
+    var html = '<div class="sheet-back"><div class="sheet">';
+    html += '<div class="grabber"></div>';
+    html += '<div class="sheet-head"><h2>' + esc(customer.name) + '</h2><button type="button" class="btn ghost" data-act="close-sheet">إغلاق</button></div>';
+    html += '<div class="sheet-body">';
+
+    html += '<div class="card">';
+    if (customer.phone) html += '<p class="row-meta">' + esc(customer.phone) + '</p>';
+    html += '<p class="row-meta">' + jobs.length + ' شغلانة · إجمالي ' + money(stats.total) + ' ج.م</p>';
+    html += '<p class="row-meta"><b>' + (stats.balance > 0 ? 'الباقي عليه ' + money(stats.balance) + ' ج.م' : 'مفيش باقي عليه') + '</b></p>';
+    html += '</div>';
+
+    html += '<div class="actions">';
+    html += '<button type="button" class="btn primary" data-act="new-for-customer" data-id="' + customer.id + '">شغل جديد لنفس العميل</button>';
+    if (phoneDigits(customer.phone)) html += '<button type="button" class="btn" data-act="wa-customer" data-id="' + customer.id + '">واتساب</button>';
+    html += '</div>';
+
+    html += '<div class="section-head"><h2>شغله</h2><span class="count">' + jobs.length + '</span></div>';
+    html += '<div class="stack">' + (jobs.length ? jobs.map(jobRow).join('') : '<div class="empty"><p class="t">مفيش شغل مسجل</p></div>') + '</div>';
+
+    html += '</div></div></div>';
+    sheetHost.innerHTML = html;
+    document.body.style.overflow = 'hidden';
+  }
+
+  /* ---------- الفلوس ---------- */
+
+  function renderMoney() {
+    var owing = db.jobs.filter(function (job) { return job.status !== 'cancel' && jobBalance(job) > 0; })
+      .sort(function (a, b) { return jobBalance(b) - jobBalance(a); });
+    var total = owing.reduce(function (sum, job) { return sum + jobBalance(job); }, 0);
+    var collected = db.jobs.reduce(function (sum, job) { return job.status === 'cancel' ? sum : sum + num(job.discount) + jobPaid(job); }, 0);
+
+    var html = '<div class="section-head"><h2>الفلوس</h2><span class="count">' + owing.length + ' شغل عليه باقي</span></div>';
+    html += '<div class="money-hero"><p class="k">إجمالي الباقي ليّا</p><p class="v">' + money(total) + ' ج.م</p><p class="sub">اتحصّل قبل كده ' + money(collected) + ' ج.م</p></div>';
+
+    if (!owing.length) {
+      html += '<div class="empty"><p class="t">مفيش حد عليه باقي</p><p class="d">كل الشغل متحصّل.</p></div>';
+    } else {
+      html += '<div class="stack">';
+      owing.forEach(function (job) {
+        var status = statusOf(job.status);
+        html += '<div class="money-row">';
+        html += '<div class="row-top"><span class="row-client">' + esc(customerName(job.customerId) || 'بدون اسم') + '</span><span class="chip ' + status.tone + '">' + esc(status.label) + '</span></div>';
+        html += '<p class="row-meta">' + esc(job.no) + (job.desc ? ' · ' + esc(job.desc) : '') + '</p>';
+        html += '<div class="money-line"><b>' + money(jobBalance(job)) + ' ج.م</b><span>من ' + money(jobTotal(job)) + '</span></div>';
+        html += '<button type="button" class="btn primary small" data-act="collect" data-id="' + job.id + '">اتحصّلت</button>';
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+
+    html += backupBox();
+    view.innerHTML = html;
+  }
+
+  function backupBox() {
+    var html = '<div class="backup"><div class="box">';
+    html += '<h3>نسخة احتياطية</h3>';
+    html += '<p>نزّل نسخة من كل شغلك وأسعارك على الجهاز. لو مسحت التطبيق أو غيّرت الموبايل، ترجّعها من هنا.</p>';
+    html += '<div class="row2">';
+    html += '<button type="button" class="btn primary" data-act="export">نزّل نسخة</button>';
+    html += '<button type="button" class="btn" data-act="import">استرجع من نسخة</button>';
+    html += '</div>';
+    html += '<input type="file" id="importFile" accept="application/json,.json" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
+    html += '<p class="hint">البيانات محفوظة على جهازك بس، مش على سيرفر. · الإصدار ' + BUILD + '</p>';
+    html += '</div></div>';
+    return html;
+  }
+  /* ---------- الأسعار ---------- */
+
+  function renderPrices() {
+    var html = '<div class="section-head"><h2>الأسعار</h2><span class="count">أسعارك إنت</span></div>';
+    html += '<p class="hint">كل سعر بتكتبه بيتحفظ لوحده، والحاسبة والشغل بيستخدموه على طول.</p>';
+
+    html += '<h3 class="price-title">سعر المتر</h3>';
+    html += '<div class="card" id="priceBox">';
+    db.prices.forEach(function (item) {
+      html += '<div class="price-row" data-pid="' + item.id + '">';
+      html += '<input type="text" class="price-name" aria-label="اسم الخامة" value="' + esc(item.name) + '" placeholder="اسم الخامة" autocomplete="off">';
+      html += '<input type="text" inputmode="decimal" class="price-val" aria-label="سعر المتر" value="' + esc(item.price) + '" placeholder="0">';
+      html += '<span class="price-unit">ج.م للمتر</span>';
+      html += '<button type="button" class="row-del" data-act="price-del" data-id="' + item.id + '" aria-label="امسح الخامة">×</button>';
+      html += '</div>';
+    });
+    html += '</div>';
+    html += '<button type="button" class="btn block" data-act="price-add">+ أضف خامة</button>';
+
+    html += '<h3 class="price-title">أسعار المنتجات</h3>';
+    html += '<p class="hint">المنتج الجاهز اسمه وسعره الكامل للقطعة، من غير أمتار ولا مقاس.</p>';
+    html += '<div class="card" id="productBox">';
+    db.products.forEach(function (item) {
+      html += '<div class="prod-row" data-did="' + item.id + '">';
+      html += '<input type="text" class="prod-name" aria-label="اسم المنتج" value="' + esc(item.name) + '" placeholder="اسم المنتج" autocomplete="off">';
+      html += '<div class="prod-line">';
+      html += '<input type="text" inputmode="decimal" class="prod-price" aria-label="سعر القطعة" value="' + esc(item.price) + '" placeholder="0">';
+      html += '<span class="price-unit">ج.م للقطعة</span>';
+      html += '<button type="button" class="row-del" data-act="prod-del" data-id="' + item.id + '" aria-label="امسح المنتج">×</button>';
+      html += '</div>';
+      html += '</div>';
+    });
+    html += '</div>';
+    html += '<button type="button" class="btn block" data-act="prod-add">+ أضف منتج</button>';
+
+    html += '<h3 class="price-title">الإضافات</h3>';
+    html += '<p class="hint">تشطيب بيتضاف على القطعة: لحام، عيون، قص، كابوليتش…</p>';
+    html += '<div class="card" id="finishBox">';
+    db.finishes.forEach(function (item) {
+      html += '<div class="price-row" data-fid="' + item.id + '">';
+      html += '<input type="text" class="finish-name" aria-label="اسم الإضافة" value="' + esc(item.name) + '" placeholder="اسم الإضافة" autocomplete="off">';
+      html += '<input type="text" inputmode="decimal" class="finish-val" aria-label="سعر الإضافة" value="' + esc(item.price) + '" placeholder="0">';
+      html += '<span class="price-unit">ج.م للقطعة</span>';
+      html += '<button type="button" class="row-del" data-act="finish-del" data-id="' + item.id + '" aria-label="امسح الإضافة">×</button>';
+      html += '</div>';
+    });
+    html += '</div>';
+    html += '<button type="button" class="btn block" data-act="finish-add">+ أضف إضافة</button>';
+
+    html += '<h3 class="price-title">أقل سعر للشغلانة</h3>';
+    html += '<p class="hint">لو حساب الشغلانة طلع أقل من الرقم ده، السعر بيبقى الرقم ده لوحده.</p>';
+    html += '<div class="card"><div class="price-row"><input type="text" id="minCharge" inputmode="decimal" value="' + esc(db.minCharge) + '" placeholder="0" aria-label="أقل سعر للشغلانة"><span class="price-unit">ج.م للشغلانة</span></div></div>';
+
+    view.innerHTML = html;
+  }
+
+  /* ---------- الحاسبة ---------- */
+
+  function renderCalc() {
+    var mode = db.calcMode === 'product' ? 'product' : 'material';
+    var unit = db.calcUnit === 'm' ? 'm' : 'cm';
+    var html = '<div class="section-head"><h2>الحاسبة</h2><span class="count">أمتار وسعر</span></div>';
+
+    html += '<div class="chips" id="calcModes">';
+    html += '<button type="button" class="tag' + (mode === 'material' ? ' on' : '') + '" data-mode="material">بالمتر</button>';
+    html += '<button type="button" class="tag' + (mode === 'product' ? ' on' : '') + '" data-mode="product">منتج جاهز</button>';
+    html += '</div>';
+
+    if (mode === 'material') {
+      html += '<div class="chips" id="calcUnits">';
+      html += '<button type="button" class="tag' + (unit === 'cm' ? ' on' : '') + '" data-unit="cm">سنتيمتر</button>';
+      html += '<button type="button" class="tag' + (unit === 'm' ? ' on' : '') + '" data-unit="m">متر</button>';
+      html += '</div>';
+      html += '<div class="chips" id="calcMats">';
+      db.prices.forEach(function (item) {
+        if (!str(item.name).trim()) return;
+        var on = str(item.name).trim() === str(db.calcMaterial).trim();
+        html += '<button type="button" class="tag' + (on ? ' on' : '') + '" data-mat="' + esc(item.name) + '">' + esc(item.name) + '</button>';
+      });
+      html += '</div>';
+
+      html += '<div class="card" id="calcBox">';
+      db.calc.forEach(function (row) {
+        html += '<div class="calc-row" data-row="' + row.id + '">';
+        html += '<label class="field"><span class="label">العرض (' + (unit === 'm' ? 'م' : 'سم') + ')</span><input type="text" inputmode="decimal" autocomplete="off" data-k="w" aria-label="العرض" value="' + esc(row.w) + '" placeholder="0"></label>';
+        html += '<label class="field"><span class="label">الطول (' + (unit === 'm' ? 'م' : 'سم') + ')</span><input type="text" inputmode="decimal" autocomplete="off" data-k="h" aria-label="الطول" value="' + esc(row.h) + '" placeholder="0"></label>';
+        html += '<label class="field"><span class="label">العدد</span><input type="text" inputmode="numeric" autocomplete="off" data-k="qty" aria-label="العدد" value="' + esc(row.qty) + '" placeholder="1"></label>';
+        html += '<button type="button" class="row-del" data-act="row-del" data-id="' + row.id + '" aria-label="امسح المقاس">×</button>';
+        html += '<p class="row-m2" data-m2="' + row.id + '"></p>';
+        html += '</div>';
+      });
+      html += '<div class="actions" style="margin-top:14px">';
+      html += '<button type="button" class="btn primary" data-act="calc-run">احسب</button>';
+      html += '<button type="button" class="btn" data-act="row-add">أضف مقاس تاني</button>';
+      html += '<button type="button" class="btn ghost" data-act="calc-clear">مسح الكل</button>';
+      html += '</div>';
+    } else {
+      html += '<div class="chips" id="calcProds">';
+      db.products.forEach(function (item) {
+        if (!str(item.name).trim()) return;
+        var on = item.id === db.calcProduct;
+        html += '<button type="button" class="tag' + (on ? ' on' : '') + '" data-prod="' + item.id + '">' + esc(item.name) + '</button>';
+      });
+      html += '</div>';
+
+      var selected = productOf(db.calcProduct);
+      html += '<div class="card" id="calcBox">';
+      if (selected) {
+        html += '<p class="meta">' + esc(selected.name) + ' · ' + (num(selected.price) > 0 ? money(num(selected.price)) + ' ج.م للقطعة' : 'مفيش سعر') + '</p>';
+      } else {
+        html += '<p class="hint">اختار منتج من فوق.</p>';
+      }
+      html += '<label class="field" style="max-width:140px"><span class="label">العدد</span><input type="text" inputmode="numeric" autocomplete="off" id="calcQty" aria-label="العدد" value="' + esc(db.calcQty) + '" placeholder="1"></label>';
+      html += '<div class="actions" style="margin-top:14px"><button type="button" class="btn primary" data-act="calc-run">احسب</button></div>';
+    }
+
+    html += '<div class="total">';
+    html += '<div><p class="k">الإجمالي</p><p class="v" id="calcTotal">0</p><p class="calc-price" id="calcPrice"></p></div>';
+    html += '<p class="pieces" id="calcPieces"></p>';
+    html += '</div>';
+    html += '</div>';
+
+    html += '<div class="actions"><button type="button" class="btn" data-act="calc-to-job">حوّلها شغلانة</button></div>';
+
+    html += '<div class="calc-spacer"></div>';
+    html += '<div class="calc-bar"><div class="calc-bar-left"><span class="k">الإجمالي</span><b id="calcBarTotal">0</b><span class="calc-bar-price" id="calcBarPrice"></span></div><span class="calc-bar-pieces" id="calcBarPieces"></span></div>';
+
+    view.innerHTML = html;
+    updateCalc();
+    syncCalcBar();
+  }
+
+  function syncCalcBar() {
+    var bar = document.querySelector('.calc-bar');
+    if (!bar) return;
+    var vv = window.visualViewport;
+    var gap = 0;
+    if (vv) gap = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+    bar.style.bottom = gap > 60 ? gap + 'px' : '';
+  }
+
+  function rowArea(row) {
+    var w = num(row.w);
+    var h = num(row.h);
+    var qty = num(row.qty) || 1;
+    if (w <= 0 || h <= 0) return 0;
+    var area = db.calcUnit === 'm' ? w * h : (w * h) / 10000;
+    return area * qty;
+  }
+
+  function updateCalc() {
+    var total = 0;
+    var pieces = 0;
+    var price = 0;
+    var isProduct = db.calcMode === 'product';
+
+    if (isProduct) {
+      var product = productOf(db.calcProduct);
+      var qty = num(db.calcQty) || 1;
+      pieces = qty;
+      if (product) price = Math.round(num(product.price) * qty);
+    } else {
+      db.calc.forEach(function (row) {
+        var rowM2 = rowArea(row);
+        total += rowM2;
+        pieces += num(row.qty) || 1;
+        var node = document.querySelector('[data-m2="' + row.id + '"]');
+        if (node) node.textContent = rowM2 > 0 ? fmt(rowM2) + ' م²' : '';
+      });
+      price = Math.round(total * priceOf(db.calcMaterial));
+    }
+
+    var min = num(db.minCharge);
+    if (price > 0 && min > 0 && price < min) price = min;
+
+    var mainText;
+    var subText = '';
+    if (isProduct) {
+      mainText = price > 0 ? money(price) + ' ج.م' : '—';
+    } else {
+      mainText = total > 0 ? fmt(total) + ' م²' : '0 م²';
+      subText = price > 0 ? money(price) + ' ج.م' : '';
+    }
+    var piecesText = pieces ? pieces + ' قطعة' : '';
+
+    var totalNode = document.getElementById('calcTotal');
+    var piecesNode = document.getElementById('calcPieces');
+    var barTotal = document.getElementById('calcBarTotal');
+    var barPieces = document.getElementById('calcBarPieces');
+    var priceNode = document.getElementById('calcPrice');
+    var barPrice = document.getElementById('calcBarPrice');
+
+    if (totalNode) totalNode.textContent = mainText;
+    if (piecesNode) piecesNode.textContent = piecesText;
+    if (barTotal) barTotal.textContent = mainText;
+    if (barPieces) barPieces.textContent = piecesText;
+    if (priceNode) priceNode.textContent = subText;
+    if (barPrice) barPrice.textContent = subText;
+
+    return { total: total, price: price, pieces: pieces };
+  }
+  /* ---------- كارت الشغل ---------- */
+
+  function blankJob(customerId) {
+    var customer = customerById(customerId);
+    return {
+      id: uid('j'),
+      no: '',
+      customerId: customerId || '',
+      sales: customer ? customer.sales : (db.salesNames[0] || ''),
+      type: '',
+      desc: '',
+      status: 'new',
+      mode: 'material',
+      size: '',
+      qty: '1',
+      unit: 'cm',
+      material: '',
+      productId: '',
+      productName: '',
+      finish: [],
+      price: '',
+      priceManual: false,
+      discount: '',
+      deposit: '',
+      paid: '',
+      start: '',
+      due: '',
+      note: '',
+      photo: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+  }
+
+  function openJobCard(job, mode) {
+    if (!Array.isArray(job.finish)) job.finish = [];
+    if (!job.no) job.no = nextNo();
+    ui.sheet = {
+      mode: mode || 'new',
+      job: job,
+      client: customerName(job.customerId),
+      phone: (customerById(job.customerId) || {}).phone || ''
+    };
+    ui.priceTouched = !!job.priceManual;
+    ui.confirmDelete = false;
+    renderJobCard();
+  }
+
+  function closeSheet() {
+    ui.sheet = null;
+    sheetHost.innerHTML = '';
+    document.body.style.overflow = '';
+  }
+
+  function sizeParts(job) {
+    var parsed = parseSize(job.size);
+    if (!parsed) return { w: '', h: '' };
+    return { w: String(parsed.w), h: String(parsed.h) };
+  }
+
+  function captureCard() {
+    if (!ui.sheet) return;
+    var job = ui.sheet.job;
+    var get = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+    ui.sheet.client = get('f-client');
+    ui.sheet.phone = get('f-phone');
+    job.sales = get('f-sales');
+    job.desc = get('f-desc');
+    job.qty = get('f-qty');
+    job.start = get('f-start');
+    job.due = get('f-due');
+    job.note = get('f-note');
+    job.discount = get('f-discount');
+    job.deposit = get('f-deposit');
+    job.paid = get('f-paid');
+    if (document.getElementById('f-material')) job.material = get('f-material');
+    if (document.getElementById('f-w')) {
+      var w = get('f-w').trim();
+      var h = get('f-h').trim();
+      job.size = w && h ? w + '×' + h : '';
+    }
+    if (document.getElementById('f-price')) {
+      job.price = get('f-price');
+      job.priceManual = true;
+    }
+  }
+
+  function draftFromDom() {
+    var job = ui.sheet.job;
+    var get = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+    var draft = {
+      mode: job.mode,
+      qty: get('f-qty'),
+      unit: job.unit,
+      material: get('f-material'),
+      productId: job.productId,
+      finish: job.finish,
+      size: ''
+    };
+    if (document.getElementById('f-w')) {
+      var w = get('f-w').trim();
+      var h = get('f-h').trim();
+      if (w && h) draft.size = w + '×' + h;
+    }
+    return draft;
+  }
+
+  function refreshCard() {
+    if (!ui.sheet) return;
+    var job = ui.sheet.job;
+    var draft = draftFromDom();
+    var qty = num(draft.qty) || 1;
+    var area = job.mode === 'product' ? 0 : areaOf(draft.size, qty, draft.unit);
+    var base = job.mode === 'product'
+      ? (productOf(job.productId) ? num(productOf(job.productId).price) * qty : 0)
+      : area * priceOf(draft.material);
+    var finTotal = (job.finish || []).reduce(function (sum, f) { return sum + num(f.price) * qty; }, 0);
+    var computed = Math.round(base + finTotal);
+    var min = num(db.minCharge);
+    var belowMin = computed > 0 && min > 0 && computed < min;
+    if (belowMin) computed = min;
+
+    var areaNode = document.getElementById('area-line');
+    if (areaNode) areaNode.textContent = job.mode === 'product' ? '' : (area > 0 ? fmt(area) + ' م²' : '—');
+
+    var rateNode = document.getElementById('rate-line');
+    if (rateNode) {
+      if (job.mode === 'product') {
+        var product = productOf(job.productId);
+        rateNode.textContent = product && num(product.price) > 0
+          ? money(num(product.price)) + ' ج.م للقطعة × ' + qty
+          : 'اختار منتج بسعر من الأسعار';
+      } else {
+        var rate = priceOf(draft.material);
+        rateNode.textContent = rate > 0
+          ? money(rate) + ' ج.م للمتر × ' + fmt(area) + ' م²' + (finTotal > 0 ? ' + تشطيب ' + money(finTotal) : '')
+          : 'اختار خامة ليها سعر من الأسعار';
+      }
+      if (belowMin) rateNode.textContent += ' · أقل سعر للشغلانة ' + money(min);
+    }
+
+    var priceInput = document.getElementById('f-price');
+    if (priceInput && !ui.priceTouched) priceInput.value = computed > 0 ? String(computed) : '';
+
+    var shown = ui.priceTouched ? num(priceInput ? priceInput.value : 0) : computed;
+    var totalNode = document.getElementById('total-line');
+    if (totalNode) totalNode.textContent = shown > 0 ? money(shown) + ' ج.م' : '—';
+
+    var discount = num(document.getElementById('f-discount') ? document.getElementById('f-discount').value : 0);
+    var deposit = num(document.getElementById('f-deposit') ? document.getElementById('f-deposit').value : 0);
+    var paid = num(document.getElementById('f-paid') ? document.getElementById('f-paid').value : 0);
+    var balance = shown - discount - deposit - paid;
+    var balanceNode = document.getElementById('balance-line');
+    if (balanceNode) {
+      if (shown <= 0) {
+        balanceNode.textContent = '—';
+        balanceNode.className = 'm2-line';
+      } else if (balance > 0) {
+        balanceNode.textContent = money(balance) + ' ج.م';
+        balanceNode.className = 'm2-line owed';
+      } else if (balance === 0) {
+        balanceNode.textContent = 'خلص';
+        balanceNode.className = 'm2-line owed done';
+      } else {
+        balanceNode.textContent = 'دفع زيادة ' + money(Math.abs(balance)) + ' ج.م';
+        balanceNode.className = 'm2-line owed done';
+      }
+    }
+    return { area: area, computed: computed, shown: shown, balance: balance };
+  }
+
+  function renderJobCard() {
+    if (!ui.sheet) { sheetHost.innerHTML = ''; return; }
+    var job = ui.sheet.job;
+    var editing = ui.sheet.mode === 'edit';
+    var isProduct = job.mode === 'product';
+    var size = sizeParts(job);
+    var status = statusOf(job.status);
+
+    var html = '<div class="sheet-back"><div class="sheet">';
+    html += '<div class="grabber"></div>';
+    html += '<div class="sheet-head"><div><p class="sheet-no">' + esc(job.no) + '</p><h2>' + (editing ? 'كارت الشغل' : 'شغلانة جديدة') + '</h2></div><button type="button" class="btn ghost" data-act="close-sheet">إغلاق</button></div>';
+    html += '<div class="sheet-body" id="jobForm">';
+
+    html += '<div class="field"><span class="label">العميل</span>';
+    html += '<input type="text" id="f-client" aria-label="اسم العميل" value="' + esc(ui.sheet.client) + '" placeholder="اسم العميل أو الشركة" autocomplete="off">';
+    if (db.customers.length && !editing) {
+      html += '<div class="chips" id="quickClients">';
+      db.customers.slice(0, 8).forEach(function (c) {
+        html += '<button type="button" class="tag' + (c.name === ui.sheet.client ? ' on' : '') + '" data-client="' + c.id + '">' + esc(c.name) + '</button>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+
+    html += '<label class="field"><span class="label">موبايل العميل</span><input type="tel" id="f-phone" aria-label="موبايل العميل" value="' + esc(ui.sheet.phone) + '" placeholder="01xxxxxxxxx" autocomplete="off"></label>';
+
+    html += '<label class="field"><span class="label">السيلز</span><input type="text" id="f-sales" aria-label="السيلز" value="' + esc(job.sales) + '" placeholder="اسم السيلز" list="salesList"><datalist id="salesList">';
+    db.salesNames.forEach(function (name) { html += '<option value="' + esc(name) + '"></option>'; });
+    html += '</datalist></label>';
+
+    html += '<div class="field"><span class="label">الشغل</span><div class="chips" id="jobTypes">';
+    TYPES.forEach(function (type) {
+      html += '<button type="button" class="tag' + (job.type === type ? ' on' : '') + '" data-type="' + esc(type) + '">' + esc(type) + '</button>';
+    });
+    html += '</div><input type="text" id="f-desc" aria-label="وصف الشغل" value="' + esc(job.desc) + '" placeholder="وصف الشغل" autocomplete="off"></div>';
+
+    html += '<div class="field"><span class="label">النوع</span><div class="chips" id="jobModes">';
+    html += '<button type="button" class="tag' + (!isProduct ? ' on' : '') + '" data-jmode="material">بالمتر</button>';
+    html += '<button type="button" class="tag' + (isProduct ? ' on' : '') + '" data-jmode="product">منتج جاهز</button>';
+    html += '</div></div>';
+
+    if (isProduct) {
+      html += '<div class="field"><span class="label">المنتج</span><div class="chips" id="jproducts">';
+      db.products.forEach(function (item) {
+        if (!str(item.name).trim()) return;
+        html += '<button type="button" class="tag' + (item.id === job.productId ? ' on' : '') + '" data-jprod="' + item.id + '">' + esc(item.name) + '</button>';
+      });
+      html += '</div></div>';
+      html += '<label class="field" style="max-width:160px"><span class="label">الكمية</span><input type="text" inputmode="numeric" autocomplete="off" id="f-qty" aria-label="الكمية" value="' + esc(job.qty) + '" placeholder="1"></label>';
+    } else {
+      html += '<div class="field"><span class="label">المقاس</span>';
+      html += '<div class="chips small" id="jobUnits">';
+      html += '<button type="button" class="tag' + (job.unit !== 'm' ? ' on' : '') + '" data-unit="cm">سنتيمتر</button>';
+      html += '<button type="button" class="tag' + (job.unit === 'm' ? ' on' : '') + '" data-unit="m">متر</button>';
+      html += '</div>';
+      html += '<div class="grid three">';
+      html += '<label class="field"><span class="label">العرض</span><input type="text" inputmode="decimal" autocomplete="off" id="f-w" aria-label="العرض" value="' + esc(size.w) + '" placeholder="0"></label>';
+      html += '<label class="field"><span class="label">الارتفاع</span><input type="text" inputmode="decimal" autocomplete="off" id="f-h" aria-label="الارتفاع" value="' + esc(size.h) + '" placeholder="0"></label>';
+      html += '<label class="field"><span class="label">الكمية</span><input type="text" inputmode="numeric" autocomplete="off" id="f-qty" aria-label="الكمية" value="' + esc(job.qty) + '" placeholder="1"></label>';
+      html += '</div></div>';
+
+      html += '<div class="field"><span class="label">الخامة</span><div class="chips" id="materials">';
+      db.prices.forEach(function (item) {
+        var name = str(item.name).trim();
+        if (!name) return;
+        html += '<button type="button" class="tag' + (job.material === name ? ' on' : '') + '" data-material="' + esc(name) + '">' + esc(name) + '</button>';
+      });
+      html += '</div><input type="text" id="f-material" aria-label="الخامة" value="' + esc(job.material) + '" placeholder="أو اكتب الخامة"></div>';
+    }
+
+    html += '<div class="field"><span class="label">التشطيب</span><div class="chips" id="jfinishes">';
+    db.finishes.forEach(function (item) {
+      var name = str(item.name).trim();
+      if (!name) return;
+      var on = (job.finish || []).some(function (f) { return f.name === name; });
+      var price = num(item.price);
+      html += '<button type="button" class="tag' + (on ? ' on' : '') + '" data-jfinish="' + esc(name) + '">' + esc(name) + (price > 0 ? ' +' + money(price) : '') + '</button>';
+    });
+    html += '</div></div>';
+
+    if (!isProduct) {
+      html += '<div class="grid"><div class="field"><span class="label">المساحة</span><p class="m2-line" id="area-line">—</p></div>';
+      html += '<div class="field"><span class="label">السعر</span><p class="m2-line" id="total-line">—</p></div></div>';
+    } else {
+      html += '<div class="field"><span class="label">السعر</span><p class="m2-line" id="total-line">—</p></div>';
+    }
+
+    html += '<div class="field"><span class="label">طريقة الحساب</span><p class="hint" id="rate-line"></p>';
+    if (ui.priceTouched) {
+      html += '<div class="grid"><label class="field"><span class="label">السعر بإيدك (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-price" aria-label="السعر" value="' + esc(job.price) + '" placeholder="0"></label>';
+      html += '<div class="field"><span class="label"> </span><button type="button" class="btn ghost" data-act="price-auto">رجّع للحساب</button></div></div>';
+    } else {
+      html += '<div class="actions"><button type="button" class="btn ghost small" data-act="price-edit">تعديل السعر</button></div>';
+    }
+    html += '</div>';
+
+    html += '<div class="grid three">';
+    html += '<label class="field"><span class="label">عربون</span><input type="text" inputmode="numeric" autocomplete="off" id="f-deposit" aria-label="عربون" value="' + esc(job.deposit) + '" placeholder="0"></label>';
+    html += '<label class="field"><span class="label">مدفوع</span><input type="text" inputmode="numeric" autocomplete="off" id="f-paid" aria-label="مدفوع" value="' + esc(job.paid) + '" placeholder="0"></label>';
+    html += '<label class="field"><span class="label">خصم</span><input type="text" inputmode="numeric" autocomplete="off" id="f-discount" aria-label="خصم" value="' + esc(job.discount) + '" placeholder="0"></label>';
+    html += '</div>';
+
+    html += '<div class="field"><span class="label">الباقي</span><p class="m2-line" id="balance-line">—</p></div>';
+
+    html += '<div class="grid">';
+    html += '<label class="field"><span class="label">تاريخ البدء</span><input type="date" id="f-start" aria-label="تاريخ البدء" value="' + esc(job.start) + '"></label>';
+    html += '<label class="field"><span class="label">ميعاد التسليم</span><input type="date" id="f-due" aria-label="ميعاد التسليم" value="' + esc(job.due) + '"></label>';
+    html += '</div>';
+    html += '<div class="chips small" id="dueQuick">';
+    html += '<button type="button" class="tag" data-due="today">النهارده</button>';
+    html += '<button type="button" class="tag" data-due="tomorrow">بكره</button>';
+    html += '<button type="button" class="tag" data-due="2">بعد يومين</button>';
+    html += '<button type="button" class="tag" data-due="none">من غير ميعاد</button>';
+    html += '</div>';
+
+    html += '<label class="field"><span class="label">ملاحظات</span><input type="text" id="f-note" aria-label="ملاحظات" value="' + esc(job.note) + '" placeholder="أي تفاصيل تفتكرها"></label>';
+
+    html += '<div class="field"><span class="label">صورة (اختياري)</span>';
+    if (job.photo) html += '<img class="shot" src="' + job.photo + '" alt="صورة الشغل">';
+    html += '<div class="actions">';
+    html += '<button type="button" class="btn" data-act="photo">' + (job.photo ? 'غيّر الصورة' : 'صوّر الشغل') + '</button>';
+    if (job.photo) html += '<button type="button" class="btn ghost" data-act="photo-clear">امسح الصورة</button>';
+    html += '</div>';
+    html += '<input type="file" id="f-photo" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
+    html += '</div>';
+
+    html += '<div class="field"><span class="label">الحالة</span><div class="chips" id="statuses">';
+    STATUSES.forEach(function (s) {
+      html += '<button type="button" class="tag' + (job.status === s.key ? ' on' : '') + '" data-status="' + s.key + '">' + esc(s.label) + '</button>';
+    });
+    if (job.status === 'cancel') html += '<button type="button" class="tag on" data-status="cancel">ملغي</button>';
+    html += '</div></div>';
+
+    html += '<div class="actions">';
+    var nextLabel = NEXT_LABEL[job.status];
+    if (nextLabel) html += '<button type="button" class="btn primary" data-act="advance">' + nextLabel + '</button>';
+    else if (job.status === 'done' && num(job.price) + 0 >= 0 && refreshBalanceGuess() > 0) html += '<button type="button" class="btn primary" data-act="collect-now">اتحصّل</button>';
+    html += '<button type="button" class="btn" data-act="quote">ابعت عرض السعر</button>';
+    html += '</div>';
+
+    html += '<p class="err" id="formErr" hidden></p>';
+    html += '</div>';
+
+    html += '<div class="sheet-foot">';
+    html += '<button type="button" class="btn primary" data-act="save">حفظ</button>';
+    html += '<button type="button" class="btn ghost" data-act="close-sheet">إلغاء</button>';
+    if (editing) html += '<button type="button" class="btn danger" data-act="delete">حذف</button>';
+    html += '</div>';
+
+    html += '</div></div>';
+    sheetHost.innerHTML = html;
+    document.body.style.overflow = 'hidden';
+
+    var form = document.getElementById('jobForm');
+    form.addEventListener('input', function (event) {
+      if (event.target && event.target.id === 'f-price') ui.priceTouched = true;
+      refreshCard();
+    });
+    form.addEventListener('change', function (event) {
+      if (event.target && event.target.id === 'f-photo') handlePhoto(event.target.files);
+    });
+    form.addEventListener('click', onCardClick);
+
+    refreshCard();
+  }
+
+  function refreshBalanceGuess() {
+    var shown = num(document.getElementById('f-price') ? document.getElementById('f-price').value : 0);
+    var discount = num(document.getElementById('f-discount') ? document.getElementById('f-discount').value : 0);
+    var deposit = num(document.getElementById('f-deposit') ? document.getElementById('f-deposit').value : 0);
+    var paid = num(document.getElementById('f-paid') ? document.getElementById('f-paid').value : 0);
+    return shown - discount - deposit - paid;
+  }
+  /* ---------- أحداث كارت الشغل ---------- */
+
+  function onCardClick(event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    if (!ui.sheet) return;
+    var job = ui.sheet.job;
+
+    var typeNode = target.closest('[data-type]');
+    if (typeNode) {
+      captureCard();
+      var typeValue = typeNode.getAttribute('data-type');
+      job.type = job.type === typeValue ? '' : typeValue;
+      renderJobCard();
+      return;
+    }
+
+    var unitNode = target.closest('[data-unit]');
+    if (unitNode) {
+      captureCard();
+      job.unit = unitNode.getAttribute('data-unit') === 'm' ? 'm' : 'cm';
+      renderJobCard();
+      return;
+    }
+
+    var matNode = target.closest('[data-material]');
+    if (matNode) {
+      captureCard();
+      var matValue = matNode.getAttribute('data-material');
+      job.material = job.material === matValue ? '' : matValue;
+      renderJobCard();
+      return;
+    }
+
+    var finNode = target.closest('[data-jfinish]');
+    if (finNode) {
+      captureCard();
+      var finName = finNode.getAttribute('data-jfinish');
+      var at = -1;
+      for (var i = 0; i < job.finish.length; i++) if (job.finish[i].name === finName) at = i;
+      if (at === -1) {
+        var config = finishOf(finName);
+        job.finish.push({ name: finName, price: config ? str(config.price) : '' });
+      } else {
+        job.finish.splice(at, 1);
+      }
+      renderJobCard();
+      return;
+    }
+
+    var modeNode = target.closest('[data-jmode]');
+    if (modeNode) {
+      captureCard();
+      job.mode = modeNode.getAttribute('data-jmode') === 'product' ? 'product' : 'material';
+      renderJobCard();
+      return;
+    }
+
+    var prodNode = target.closest('[data-jprod]');
+    if (prodNode) {
+      captureCard();
+      var product = productOf(prodNode.getAttribute('data-jprod'));
+      job.productId = product ? product.id : '';
+      job.productName = product ? product.name : '';
+      renderJobCard();
+      return;
+    }
+
+    var statusNode = target.closest('[data-status]');
+    if (statusNode) {
+      captureCard();
+      job.status = statusNode.getAttribute('data-status');
+      renderJobCard();
+      return;
+    }
+
+    var dueNode = target.closest('[data-due]');
+    if (dueNode) {
+      var due = document.getElementById('f-due');
+      var which = dueNode.getAttribute('data-due');
+      if (due) {
+        due.value = which === 'today' ? todayISO() : which === 'tomorrow' ? addDaysISO(1) : which === '2' ? addDaysISO(2) : '';
+        job.due = due.value;
+        syncTags('#dueQuick [data-due]', 'data-due', '');
+      }
+      return;
+    }
+
+    var clientNode = target.closest('[data-client]');
+    if (clientNode) {
+      var customer = customerById(clientNode.getAttribute('data-client'));
+      if (customer) {
+        var nameInput = document.getElementById('f-client');
+        var phoneInput = document.getElementById('f-phone');
+        var salesInput = document.getElementById('f-sales');
+        nameInput.value = customer.name;
+        ui.sheet.client = customer.name;
+        if (phoneInput && customer.phone) { phoneInput.value = customer.phone; ui.sheet.phone = customer.phone; }
+        if (salesInput && !salesInput.value && customer.sales) salesInput.value = customer.sales;
+        job.customerId = customer.id;
+        syncTags('#quickClients [data-client]', 'data-client', customer.id);
+      }
+      return;
+    }
+
+    var actNode = target.closest('[data-act]');
+    if (!actNode) return;
+    var act = actNode.getAttribute('data-act');
+
+    if (act === 'close-sheet') { closeSheet(); return; }
+    if (act === 'save') { saveJob(); return; }
+    if (act === 'delete') {
+      if (!ui.confirmDelete) {
+        ui.confirmDelete = true;
+        actNode.textContent = 'متأكد؟ اضغط تاني';
+        actNode.classList.add('confirm');
+        return;
+      }
+      db.jobs = db.jobs.filter(function (item) { return item.id !== job.id; });
+      save();
+      closeSheet();
+      render();
+      toast('الشغل اتمسح');
+      return;
+    }
+    if (act === 'price-edit') {
+      captureCard();
+      ui.priceTouched = true;
+      job.priceManual = true;
+      renderJobCard();
+      var priceInput = document.getElementById('f-price');
+      if (priceInput) { priceInput.focus(); priceInput.select(); }
+      return;
+    }
+    if (act === 'price-auto') {
+      ui.priceTouched = false;
+      job.priceManual = false;
+      job.price = '';
+      renderJobCard();
+      return;
+    }
+    if (act === 'advance') {
+      captureCard();
+      advanceJob(job);
+      renderJobCard();
+      return;
+    }
+    if (act === 'collect-now') {
+      captureCard();
+      settle(job);
+      renderJobCard();
+      return;
+    }
+    if (act === 'photo') {
+      var input = document.getElementById('f-photo');
+      if (input) input.click();
+      return;
+    }
+    if (act === 'photo-clear') {
+      job.photo = '';
+      renderJobCard();
+      return;
+    }
+    if (act === 'quote') {
+      captureCard();
+      sendQuote(job);
+      return;
+    }
+  }
+
+  function advanceJob(job) {
+    var next = NEXT[job.status];
+    if (!next) return;
+    job.status = next;
+    job.updatedAt = Date.now();
+    save();
+    if (!ui.sheet) render();
+    toast('بقى ' + statusOf(next).label);
+  }
+
+  function settle(job) {
+    var balance = jobBalance(job);
+    if (balance <= 0) return;
+    job.paid = str(num(job.paid) + balance);
+    job.updatedAt = Date.now();
+    save();
+    toast('اتحصّل ' + money(balance) + ' ج.م');
+  }
+
+  function handlePhoto(files) {
+    if (!files || !files[0] || !ui.sheet) return;
+    var file = files[0];
+    var reader = new FileReader();
+    reader.onload = function () {
+      var image = new Image();
+      image.onload = function () {
+        var max = 900;
+        var scale = Math.min(1, max / Math.max(image.width, image.height));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(image.width * scale);
+        canvas.height = Math.round(image.height * scale);
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+        ui.sheet.job.photo = canvas.toDataURL('image/jpeg', 0.7);
+        renderJobCard();
+      };
+      image.onerror = function () { toast('الصورة مش مقروءة'); };
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function quoteText(job) {
+    var lines = ['حمدي برنت'];
+    var customer = customerById(job.customerId);
+    if (customer) lines.push('العميل: ' + customer.name);
+    var title = [job.type, job.desc].filter(Boolean).join(' - ');
+    if (title) lines.push('الشغل: ' + title);
+    var qty = num(job.qty) || 1;
+    if (job.mode === 'product') {
+      if (job.productName) lines.push('المنتج: ' + job.productName + ' × ' + qty);
+    } else if (job.size) {
+      lines.push('المقاس: ' + job.size + ' ' + (job.unit === 'm' ? 'م' : 'سم') + ' × ' + qty);
+      if (job.material) lines.push('الخامة: ' + job.material);
+    }
+    var total = jobTotal(job);
+    if (total > 0) lines.push('السعر: ' + money(total) + ' ج.م');
+    var deposit = num(job.deposit);
+    if (deposit > 0) lines.push('العربون: ' + money(deposit) + ' ج.م');
+    var balance = jobBalance(job);
+    if (balance > 0 && total > 0) lines.push('الباقي: ' + money(balance) + ' ج.م');
+    if (job.due) lines.push('التسليم: ' + fmtDate(job.due));
+    return lines.join('\n');
+  }
+
+  function sendQuote(job) {
+    var customer = customerById(job.customerId);
+    var phone = phoneDigits(customer ? customer.phone : ui.sheet.phone);
+    var text = quoteText(job);
+    if (!phone) {
+      toast('اكتب موبايل العميل الأول');
+      return;
+    }
+    window.open('https://wa.me/' + phone + '?text=' + encodeURIComponent(text), '_blank');
+  }
+
+  function saveJob() {
+    var job = ui.sheet.job;
+    var clientInput = document.getElementById('f-client');
+    var name = clientInput.value.trim();
+    var err = document.getElementById('formErr');
+    if (!name) {
+      err.textContent = 'اكتب اسم العميل الأول.';
+      err.hidden = false;
+      clientInput.focus();
+      return;
+    }
+    var desc = document.getElementById('f-desc').value.trim();
+    var hasSize = job.mode === 'product' || (document.getElementById('f-w') && document.getElementById('f-w').value.trim() && document.getElementById('f-h').value.trim());
+    if (!desc && !job.type && !hasSize && !num(document.getElementById('f-price') ? document.getElementById('f-price').value : 0)) {
+      err.textContent = 'اكتب الشغل عبارة عن إيه، أو المقاس، أو السعر.';
+      err.hidden = false;
+      return;
+    }
+
+    captureCard();
+
+    var phone = document.getElementById('f-phone').value.trim();
+    var customer = null;
+    for (var i = 0; i < db.customers.length; i++) {
+      if (db.customers[i].name.toLowerCase() === name.toLowerCase()) customer = db.customers[i];
+    }
+    if (!customer) {
+      customer = { id: uid('c'), name: name, phone: phone, sales: job.sales, createdAt: Date.now() };
+      db.customers.unshift(customer);
+    } else {
+      if (phone) customer.phone = phone;
+      if (job.sales && !customer.sales) customer.sales = job.sales;
+    }
+    job.customerId = customer.id;
+
+    if (job.sales && db.salesNames.indexOf(job.sales) === -1) db.salesNames.push(job.sales);
+    if (job.mode === 'product') {
+      var product = productOf(job.productId);
+      job.productName = product ? product.name : job.productName;
+      job.size = '';
+      job.material = '';
+    } else {
+      job.productId = '';
+      job.productName = '';
+    }
+    if (!job.no) job.no = nextNo();
+    job.updatedAt = Date.now();
+
+    var exists = false;
+    for (var j = 0; j < db.jobs.length; j++) if (db.jobs[j].id === job.id) exists = true;
+    if (exists) {
+      db.jobs = db.jobs.map(function (item) { return item.id === job.id ? job : item; });
+    } else {
+      db.jobs.unshift(job);
+    }
+
+    save();
+    closeSheet();
+    render();
+    toast('اتحفظ');
+  }
+
+  /* ---------- أحداث الشاشات ---------- */
+
+  function syncTags(selector, attr, value) {
+    var nodes = document.querySelectorAll(selector);
+    for (var i = 0; i < nodes.length; i++) nodes[i].classList.toggle('on', nodes[i].getAttribute(attr) === value);
+  }
+
+  function onViewInput(event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+
+    var priceRow = target.closest('[data-pid]');
+    if (priceRow) {
+      var pid = priceRow.getAttribute('data-pid');
+      for (var i = 0; i < db.prices.length; i++) {
+        if (db.prices[i].id !== pid) continue;
+        if (target.classList.contains('price-name')) db.prices[i].name = target.value;
+        if (target.classList.contains('price-val')) db.prices[i].price = target.value;
+      }
+      scheduleSave();
+      return;
+    }
+
+    var finishRow = target.closest('[data-fid]');
+    if (finishRow) {
+      var fid = finishRow.getAttribute('data-fid');
+      for (var j = 0; j < db.finishes.length; j++) {
+        if (db.finishes[j].id !== fid) continue;
+        if (target.classList.contains('finish-name')) db.finishes[j].name = target.value;
+        if (target.classList.contains('finish-val')) db.finishes[j].price = target.value;
+      }
+      scheduleSave();
+      return;
+    }
+
+    var prodRow = target.closest('[data-did]');
+    if (prodRow) {
+      var did = prodRow.getAttribute('data-did');
+      for (var k = 0; k < db.products.length; k++) {
+        if (db.products[k].id !== did) continue;
+        if (target.classList.contains('prod-name')) db.products[k].name = target.value;
+        if (target.classList.contains('prod-price')) db.products[k].price = target.value;
+      }
+      scheduleSave();
+      return;
+    }
+
+    if (target.id === 'minCharge') {
+      db.minCharge = target.value;
+      scheduleSave();
+      return;
+    }
+
+    var calcRowNode = target.closest('[data-row]');
+    if (calcRowNode && target.getAttribute('data-k')) {
+      var rowId = calcRowNode.getAttribute('data-row');
+      var key = target.getAttribute('data-k');
+      for (var m = 0; m < db.calc.length; m++) {
+        if (db.calc[m].id !== rowId) continue;
+        db.calc[m][key] = target.value;
+      }
+      scheduleSave();
+      updateCalc();
+      return;
+    }
+
+    if (target.id === 'calcQty') {
+      db.calcQty = target.value;
+      scheduleSave();
+      updateCalc();
+    }
+  }
+
+  function onViewClick(event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var actNode = target.closest('[data-act]');
+    var act = actNode ? actNode.getAttribute('data-act') : '';
+
+    var modeNode = target.closest('[data-mode]');
+    if (modeNode) {
+      db.calcMode = modeNode.getAttribute('data-mode') === 'product' ? 'product' : 'material';
+      save();
+      renderCalc();
+      return;
+    }
+    var unitNode = target.closest('[data-unit]');
+    if (unitNode && ui.tab === 'calc') {
+      db.calcUnit = unitNode.getAttribute('data-unit') === 'm' ? 'm' : 'cm';
+      save();
+      renderCalc();
+      return;
+    }
+    var matNode = target.closest('[data-mat]');
+    if (matNode) {
+      db.calcMaterial = matNode.getAttribute('data-mat');
+      save();
+      syncTags('#calcMats [data-mat]', 'data-mat', db.calcMaterial);
+      updateCalc();
+      return;
+    }
+    var prodNode = target.closest('[data-prod]');
+    if (prodNode) {
+      db.calcProduct = prodNode.getAttribute('data-prod');
+      save();
+      renderCalc();
+      return;
+    }
+    if (!act) return;
+
+    switch (act) {
+      case 'new-job':
+        openJobCard(blankJob(''), 'new');
+        break;
+      case 'open-job': {
+        var jobId = actNode.getAttribute('data-id');
+        var found = null;
+        for (var i = 0; i < db.jobs.length; i++) if (db.jobs[i].id === jobId) found = db.jobs[i];
+        if (found) openJobCard(JSON.parse(JSON.stringify(found)), 'edit');
+        break;
+      }
+      case 'go-board':
+        if (actNode.getAttribute('data-filter')) ui.boardFilter = actNode.getAttribute('data-filter');
+        if (actNode.getAttribute('data-status')) {
+          ui.boardStatus = actNode.getAttribute('data-status');
+          ui.boardFilter = 'all';
+        }
+        setTab('board');
+        break;
+      case 'open-customer':
+        openCustomer(actNode.getAttribute('data-id'));
+        break;
+      case 'close-sheet':
+        closeSheet();
+        break;
+      case 'new-for-customer': {
+        var customerId = actNode.getAttribute('data-id');
+        closeSheet();
+        openJobCard(blankJob(customerId), 'new');
+        break;
+      }
+      case 'wa-customer': {
+        var cust = customerById(actNode.getAttribute('data-id'));
+        var digits = cust ? phoneDigits(cust.phone) : '';
+        if (digits) window.open('https://wa.me/' + digits, '_blank');
+        else toast('مفيش موبايل للعميل ده');
+        break;
+      }
+      case 'collect': {
+        var collectId = actNode.getAttribute('data-id');
+        var collectJob = null;
+        for (var c = 0; c < db.jobs.length; c++) if (db.jobs[c].id === collectId) collectJob = db.jobs[c];
+        if (collectJob) {
+          settle(collectJob);
+          render();
+        }
+        break;
+      }
+      case 'price-add':
+        db.prices.push({ id: uid('p'), name: '', price: '' });
+        save();
+        renderPrices();
+        break;
+      case 'price-del': {
+        var delPid = actNode.getAttribute('data-id');
+        db.prices = db.prices.filter(function (item) { return item.id !== delPid; });
+        save();
+        renderPrices();
+        break;
+      }
+      case 'prod-add':
+        db.products.push({ id: uid('d'), name: '', price: '' });
+        save();
+        renderPrices();
+        break;
+      case 'prod-del': {
+        var delDid = actNode.getAttribute('data-id');
+        db.products = db.products.filter(function (item) { return item.id !== delDid; });
+        save();
+        renderPrices();
+        break;
+      }
+      case 'finish-add':
+        db.finishes.push({ id: uid('f'), name: '', price: '' });
+        save();
+        renderPrices();
+        break;
+      case 'finish-del': {
+        var delFid = actNode.getAttribute('data-id');
+        db.finishes = db.finishes.filter(function (item) { return item.id !== delFid; });
+        save();
+        renderPrices();
+        break;
+      }
+      case 'calc-run': {
+        var result = updateCalc();
+        if (result.total > 0 || result.price > 0) toast('الحساب اتحدّث');
+        else toast('اكتب المقاس والكمية');
+        break;
+      }
+      case 'row-add':
+        db.calc.push(calcRow());
+        save();
+        renderCalc();
+        break;
+      case 'row-del': {
+        var rowId = actNode.getAttribute('data-id');
+        db.calc = db.calc.filter(function (row) { return row.id !== rowId; });
+        if (!db.calc.length) db.calc = [calcRow()];
+        save();
+        renderCalc();
+        break;
+      }
+      case 'calc-clear':
+        db.calc = [calcRow()];
+        db.calcQty = '1';
+        save();
+        renderCalc();
+        toast('اتمسح');
+        break;
+      case 'calc-to-job': {
+        var job = blankJob('');
+        job.mode = db.calcMode === 'product' ? 'product' : 'material';
+        if (job.mode === 'product') {
+          job.productId = db.calcProduct;
+          var product = productOf(db.calcProduct);
+          job.productName = product ? product.name : '';
+          job.qty = db.calcQty || '1';
+        } else {
+          var first = db.calc[0];
+          if (first && first.w && first.h) job.size = first.w + '×' + first.h;
+          var qtySum = db.calc.reduce(function (sum, row) { return sum + (num(row.qty) || 1); }, 0);
+          job.qty = String(qtySum || 1);
+          job.material = db.calcMaterial;
+          job.unit = db.calcUnit;
+        }
+        openJobCard(job, 'new');
+        break;
+      }
+      case 'export':
+        exportData();
+        break;
+      case 'import': {
+        var fileInput = document.getElementById('importFile');
+        if (fileInput) fileInput.click();
+        break;
+      }
+    }
+  }
+
+  function onViewChange(event) {
+    var target = event.target;
+    if (target && target.id === 'importFile' && target.files && target.files[0]) {
+      importData(target.files[0]);
+      target.value = '';
+    }
+  }
+
+  /* ---------- نسخة احتياطية ---------- */
+
+  function exportData() {
+    var payload = JSON.stringify(db, null, 2);
+    var blob = new Blob([payload], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var now = new Date();
+    var stamp = now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2) + '-' + ('0' + now.getDate()).slice(-2);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'hamdy-print-' + stamp + '.json';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 1500);
+    toast('النسخة اتنزّلت');
+  }
+
+  function importData(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var parsed = JSON.parse(String(reader.result));
+        db = normalize(parsed);
+        save();
+        render();
+        toast('البيانات اترجعت');
+      } catch (error) {
+        toast('الملف مش نسخة صحيحة');
+      }
+    };
+    reader.onerror = function () { toast('مش قادر يقرا الملف'); };
+    reader.readAsText(file);
+  }
+
+  /* ---------- الشاشات والتشغيل ---------- */
+
+  function setTab(tab) {
+    ui.tab = tab;
+    var buttons = tabbar.querySelectorAll('[data-tab]');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].classList.toggle('on', buttons[i].getAttribute('data-tab') === tab);
+    }
+    if (sub) {
+      sub.textContent = tab === 'today' ? 'شغل النهارده' : tab === 'board' ? 'كل الشغل' : tab === 'calc' ? 'أمتار وسعر' : tab === 'customers' ? 'العملاء' : 'الفلوس';
+    }
+    render();
+  }
+
+  function render() {
+    if (ui.tab === 'board') renderBoard();
+    else if (ui.tab === 'calc') renderCalc();
+    else if (ui.tab === 'customers') renderCustomers();
+    else if (ui.tab === 'money') renderMoney();
+    else renderToday();
+    window.scrollTo(0, 0);
+  }
+
+  tabbar.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-tab]');
+    if (!button) return;
+    if (ui.sheet) closeSheet();
+    setTab(button.getAttribute('data-tab'));
+  });
+
+  var fab = document.getElementById('fab');
+  if (fab) fab.addEventListener('click', function () { openJobCard(blankJob(''), 'new'); });
+
+  view.addEventListener('input', onViewInput);
+  view.addEventListener('click', onViewClick);
+  view.addEventListener('change', onViewChange);
+
+  sheetHost.addEventListener('click', function (event) {
+    if (event.target.classList && event.target.classList.contains('sheet-back')) {
+      closeSheet();
+      return;
+    }
+    var node = event.target.closest ? event.target.closest('[data-act]') : null;
+    if (!node) return;
+    var act = node.getAttribute('data-act');
+    if (act === 'close-sheet') closeSheet();
+  });
+
+  window.addEventListener('resize', syncCalcBar);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncCalcBar);
+    window.visualViewport.addEventListener('scroll', syncCalcBar);
+  }
+
+  setTab('today');
+
+  if ('serviceWorker' in navigator) {
+    var hadController = !!navigator.serviceWorker.controller;
+    var reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    });
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        if (reg && reg.update) reg.update();
+      }).catch(function () {});
+    });
+  }
+})();
