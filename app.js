@@ -5,7 +5,7 @@
   'use strict';
 
   var KEY = 'hamdyprint.v1';
-  var BUILD = '5';
+  var BUILD = '6';
 
   var STATUSES = [
     { key: 'new', label: 'جديد', tone: 'grey' },

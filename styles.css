@@ -369,6 +369,7 @@ textarea { padding: 10px 12px; line-height: 1.6; resize: vertical; }
   bottom: 0;
   z-index: 2;
   margin-top: 6px;
-  padding: 10px 0 4px;
-  background: linear-gradient(rgba(246, 242, 239, 0), var(--sand) 34%);
+  padding: 12px 0 6px;
+  background: var(--sand);
+  border-top: 1px solid var(--hairline);
 }
