@@ -354,7 +354,7 @@
     html += '<button type="button" class="btn primary" data-act="export">نزّل نسخة</button>';
     html += '<button type="button" class="btn" data-act="import">استرجع من نسخة</button>';
     html += '</div>';
-    html += '<input type="file" id="importFile" accept="application/json,.json" hidden>';
+    html += '<input type="file" id="importFile" accept="application/json,.json" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
     html += '<p class="hint">البيانات محفوظة على جهازك بس، مش على سيرفر.</p>';
     html += '</div></div>';
     return html;
