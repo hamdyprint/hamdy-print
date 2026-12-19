@@ -5,6 +5,7 @@
   'use strict';
 
   var KEY = 'hamdyprint.v1';
+  var BUILD = '4';
 
   var STATUSES = [
     { key: 'new', label: 'جديد', tone: 'grey' },
@@ -363,7 +364,7 @@
     html += '<button type="button" class="btn" data-act="import">استرجع من نسخة</button>';
     html += '</div>';
     html += '<input type="file" id="importFile" accept="application/json,.json" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
-    html += '<p class="hint">البيانات محفوظة على جهازك بس، مش على سيرفر.</p>';
+    html += '<p class="hint">البيانات محفوظة على جهازك بس، مش على سيرفر. · الإصدار ' + BUILD + '</p>';
     html += '</div></div>';
     return html;
   }
@@ -819,8 +820,19 @@
   render();
 
   if ('serviceWorker' in navigator) {
+    var hadController = !!navigator.serviceWorker.controller;
+    var reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadController) { hadController = true; return; }
+      if (reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js').catch(function () {});
+      navigator.serviceWorker.register('sw.js').then(function (registration) {
+        registration.update().catch(function () {});
+        setInterval(function () { registration.update().catch(function () {}); }, 3600000);
+      }).catch(function () {});
     });
   }
 })();
