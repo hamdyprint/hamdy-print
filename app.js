@@ -5,7 +5,7 @@
   'use strict';
 
   var KEY = 'hamdyprint.v1';
-  var BUILD = '8';
+  var BUILD = '9';
 
   var STATUSES = [
     { key: 'new', label: 'جديد', tone: 'grey' },
@@ -26,16 +26,8 @@
   var MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
   var DEFAULT_MATERIALS = ['فليكس', 'بانر', 'استيكر', 'كانفاس', 'فوم بورد', 'أكريليك', 'فينيل'];
-  var DEFAULT_PRODUCTS = [
-    { name: 'رول أب 85×200', size: '85×200' },
-    { name: 'رول أب 100×200', size: '100×200' },
-    { name: 'ستاند X', size: '' },
-    { name: 'بوبر', size: '' },
-    { name: 'بوب أب', size: '' },
-    { name: 'مشبك أرضي', size: '' },
-    { name: 'بانر بعيون', size: '' },
-    { name: 'فينيل أرضي', size: '' }
-  ];
+  var DEFAULT_PRODUCTS = ['رول أب بانر 1×2', 'رول أب جلوسي 1×2', 'ستاند X', 'بوبر', 'بوب أب', 'مشبك أرضي', 'بانر بعيون', 'فينيل أرضي'];
+  var NEW_PRODUCTS_V9 = ['رول أب بانر 1×2', 'رول أب جلوسي 1×2'];
   var DEFAULT_FINISHES = ['قص', 'لامينيشن', 'عيون وشرشوبة'];
 
   /* ---------- تخزين ---------- */
@@ -51,7 +43,17 @@
   }
 
   function defaultProducts() {
-    return DEFAULT_PRODUCTS.map(function (item) { return { id: uid('d'), name: item.name, size: item.size, price: '' }; });
+    return DEFAULT_PRODUCTS.map(function (name) { return { id: uid('d'), name: name, price: '' }; });
+  }
+
+  function withNewProducts(list, alreadyDone) {
+    if (alreadyDone) return list;
+    NEW_PRODUCTS_V9.forEach(function (name) {
+      var has = false;
+      for (var i = 0; i < list.length; i++) if (String(list[i].name).trim() === name) has = true;
+      if (!has) list.push({ id: uid('d'), name: name, price: '' });
+    });
+    return list;
   }
 
   function defaultFinishes() {
@@ -64,7 +66,7 @@
 
   function blankDb() {
     return {
-      v: 1, customers: [], jobs: [], calc: [calcRow()],
+      v: 1, v9: true, customers: [], jobs: [], calc: [calcRow()],
       prices: defaultMaterials(), products: defaultProducts(), finishes: defaultFinishes(),
       calcMaterial: '', calcUnit: 'cm', calcMode: 'material', calcProduct: '', calcQty: '1'
     };
@@ -103,6 +105,8 @@
           productName: '',
           finish: Array.isArray(item.finish) ? item.finish.map(normFinish).filter(Boolean) : [],
           price: item.price || '',
+          discount: '',
+          paid: '',
           note: item.note || '',
           createdAt: item.created || Date.now(),
           updatedAt: item.created || Date.now()
@@ -121,9 +125,10 @@
       prices: Array.isArray(raw.prices) && raw.prices.length
         ? raw.prices.map(function (item) { return { id: item.id || uid('p'), name: String(item.name || ''), price: String(item.price == null ? '' : item.price) }; })
         : defaultMaterials(),
-      products: Array.isArray(raw.products) && raw.products.length
-        ? raw.products.map(function (item) { return { id: item.id || uid('d'), name: String(item.name || ''), size: String(item.size || ''), price: String(item.price == null ? '' : item.price) }; })
-        : defaultProducts(),
+      v9: true,
+      products: withNewProducts(Array.isArray(raw.products) && raw.products.length
+        ? raw.products.map(function (item) { return { id: item.id || uid('d'), name: String(item.name || ''), price: String(item.price == null ? '' : item.price) }; })
+        : defaultProducts(), raw.v9),
       finishes: Array.isArray(raw.finishes) && raw.finishes.length
         ? raw.finishes.map(function (item) { return { id: item.id || uid('f'), name: String(item.name || ''), price: String(item.price == null ? '' : item.price) }; })
         : defaultFinishes(),
@@ -149,6 +154,8 @@
           productName: job.productName || '',
           finish: Array.isArray(job.finish) ? job.finish.map(normFinish).filter(Boolean) : [],
           price: job.price || '',
+          discount: job.discount == null ? '' : String(job.discount),
+          paid: job.paid == null ? '' : String(job.paid),
           note: job.note || '',
           createdAt: job.createdAt || Date.now(),
           updatedAt: job.updatedAt || Date.now()
@@ -348,7 +355,6 @@
     var line1 = [];
     if (job.mode === 'product') {
       if (job.productName) line1.push(esc(job.productName));
-      if (job.size && job.productName.indexOf(job.size) === -1) line1.push(esc(job.size));
       if (qty) line1.push(qty + ' قطعة');
     } else {
       if (job.size) line1.push(esc(job.size));
@@ -358,9 +364,23 @@
     if (line1.length) html += '<p class="meta">' + line1.join(' · ') + '</p>';
 
     var line2 = [];
-    if (area > 0) line2.push(fmt(area) + ' م²');
+    if (job.mode !== 'product' && area > 0) line2.push(fmt(area) + ' م²');
     if (price > 0) line2.push(money(price) + ' ج.م');
     if (line2.length) html += '<p class="meta"><b>' + line2.join('</b> · <b>') + '</b></p>';
+
+    var discount = num(job.discount);
+    var paid = num(job.paid);
+    var remaining = price - discount - paid;
+    if (discount > 0 || paid > 0) {
+      var moneyBits = [];
+      if (discount > 0) moneyBits.push('خصم ' + money(discount) + ' ج.م');
+      if (paid > 0) moneyBits.push('مدفوع ' + money(paid) + ' ج.م');
+      html += '<p class="meta">' + moneyBits.join(' · ') + '</p>';
+    }
+    if (price > 0) {
+      if (remaining > 0) html += '<p class="owed">متبقي ' + money(remaining) + ' ج.م</p>';
+      else html += '<p class="owed done">اتدفع بالكامل</p>';
+    }
 
     if (job.finish && job.finish.length) {
       html += '<p class="meta">' + job.finish.map(function (f) { return esc(f.name); }).join(' · ') + '</p>';
@@ -507,13 +527,12 @@
     html += '<button type="button" class="btn block" data-act="price-add">+ أضف خامة</button>';
 
     html += '<h3 class="price-title">أسعار المنتجات</h3>';
-    html += '<p class="hint">المنتج الجاهز بسعره الكامل للقطعة: ستاند + طباعة + كل حاجة.</p>';
+    html += '<p class="hint">المنتج الجاهز اسمه وسعره الكامل للقطعة، من غير أمتار ولا مقاس.</p>';
     html += '<div class="card" id="productBox">';
     db.products.forEach(function (item) {
       html += '<div class="prod-row" data-did="' + item.id + '">';
       html += '<input type="text" class="prod-name" value="' + esc(item.name) + '" placeholder="اسم المنتج" autocomplete="off">';
       html += '<div class="prod-line">';
-      html += '<input type="text" class="prod-size" value="' + esc(item.size) + '" placeholder="المقاس" autocomplete="off">';
       html += '<input type="text" inputmode="decimal" class="prod-price" value="' + esc(item.price) + '" placeholder="0">';
       html += '<span class="price-unit">ج.م للقطعة</span>';
       html += '<button type="button" class="row-del" data-act="prod-del" data-id="' + item.id + '" aria-label="امسح المنتج">×</button>';
@@ -592,8 +611,7 @@
       var selected = productOf(db.calcProduct);
       html += '<div class="card" id="calcBox">';
       if (selected) {
-        var sizeExtra = selected.size && selected.name.indexOf(selected.size) === -1 ? ' · ' + esc(selected.size) : '';
-        html += '<p class="meta">' + esc(selected.name) + sizeExtra + ' · ' + (num(selected.price) > 0 ? money(num(selected.price)) + ' ج.م للقطعة' : 'مفيش سعر') + '</p>';
+        html += '<p class="meta">' + esc(selected.name) + ' · ' + (num(selected.price) > 0 ? money(num(selected.price)) + ' ج.م للقطعة' : 'مفيش سعر') + '</p>';
       } else {
         html += '<p class="hint">اختار منتج من فوق.</p>';
       }
@@ -602,13 +620,13 @@
     }
 
     html += '<div class="total">';
-    html += '<div><p class="k">الإجمالي</p><p class="v" id="calcTotal">0 م²</p><p class="calc-price" id="calcPrice"></p></div>';
+    html += '<div><p class="k">الإجمالي</p><p class="v" id="calcTotal">0</p><p class="calc-price" id="calcPrice"></p></div>';
     html += '<p class="pieces" id="calcPieces"></p>';
     html += '</div>';
     html += '</div>';
 
     html += '<div class="calc-spacer"></div>';
-    html += '<div class="calc-bar"><div class="calc-bar-left"><span class="k">الإجمالي</span><b id="calcBarTotal">0 م²</b><span class="calc-bar-price" id="calcBarPrice"></span></div><span class="calc-bar-pieces" id="calcBarPieces"></span></div>';
+    html += '<div class="calc-bar"><div class="calc-bar-left"><span class="k">الإجمالي</span><b id="calcBarTotal">0</b><span class="calc-bar-price" id="calcBarPrice"></span></div><span class="calc-bar-pieces" id="calcBarPieces"></span></div>';
 
     view.innerHTML = html;
     updateCalc();
@@ -637,15 +655,13 @@
     var total = 0;
     var pieces = 0;
     var price = 0;
+    var isProduct = db.calcMode === 'product';
 
-    if (db.calcMode === 'product') {
+    if (isProduct) {
       var product = productOf(db.calcProduct);
       var qty = num(db.calcQty) || 1;
       pieces = qty;
-      if (product) {
-        total = areaOf(product.size, qty);
-        price = Math.round(num(product.price) * qty);
-      }
+      if (product) price = Math.round(num(product.price) * qty);
     } else {
       db.calc.forEach(function (row) {
         var rowM2 = rowArea(row);
@@ -657,8 +673,15 @@
       price = Math.round(total * priceOf(db.calcMaterial));
     }
 
-    var totalText = total > 0 ? fmt(total) + ' م²' : (db.calcMode === 'product' ? '' : '0 م²');
-    var priceText = price > 0 ? money(price) + ' ج.م' : '';
+    var mainText;
+    var subText = '';
+    if (isProduct) {
+      mainText = price > 0 ? money(price) + ' ج.م' : '—';
+    } else {
+      mainText = total > 0 ? fmt(total) + ' م²' : '0 م²';
+      subText = price > 0 ? money(price) + ' ج.م' : '';
+    }
+    var piecesText = pieces ? pieces + ' قطعة' : '';
 
     var totalNode = document.getElementById('calcTotal');
     var piecesNode = document.getElementById('calcPieces');
@@ -667,33 +690,36 @@
     var priceNode = document.getElementById('calcPrice');
     var barPrice = document.getElementById('calcBarPrice');
 
-    if (totalNode) totalNode.textContent = totalText || '—';
-    if (piecesNode) piecesNode.textContent = pieces ? pieces + ' قطعة' : '';
-    if (barTotal) barTotal.textContent = totalText || '—';
-    if (barPieces) barPieces.textContent = pieces ? pieces + ' قطعة' : '';
-    if (priceNode) priceNode.textContent = priceText;
-    if (barPrice) barPrice.textContent = priceText;
+    if (totalNode) totalNode.textContent = mainText;
+    if (piecesNode) piecesNode.textContent = piecesText;
+    if (barTotal) barTotal.textContent = mainText;
+    if (barPieces) barPieces.textContent = piecesText;
+    if (priceNode) priceNode.textContent = subText;
+    if (barPrice) barPrice.textContent = subText;
 
     return { total: total, price: price, pieces: pieces };
   }
+
   /* ---------- شيت الشغل ---------- */
 
   function blankJob(customerId) {
     return {
       id: uid('j'), customerId: customerId || '', title: '', status: 'new',
       start: '', deadline: '', mode: 'material', size: '', qty: '1', material: '',
-      productId: '', productName: '', finish: [], price: '', note: '',
+      productId: '', productName: '', finish: [], price: '', discount: '', paid: '', note: '',
       createdAt: Date.now(), updatedAt: Date.now()
     };
   }
 
   function openSheet(mode, job) {
     if (!Array.isArray(job.finish)) job.finish = [];
+    if (job.discount == null) job.discount = '';
+    if (job.paid == null) job.paid = '';
     ui.sheet = { mode: mode, job: job, client: customerName(job.customerId), sales: '' };
     var customer = customerById(job.customerId);
     if (customer) ui.sheet.sales = customer.sales || '';
     ui.confirmDelete = false;
-    ui.priceTouched = false;
+    ui.priceTouched = num(job.price) > 0;
     renderSheet();
   }
 
@@ -716,6 +742,8 @@
     job.start = get('f-start');
     job.deadline = get('f-deadline');
     job.price = get('f-price');
+    job.discount = get('f-discount');
+    job.paid = get('f-paid');
     if (document.getElementById('f-material')) job.material = get('f-material');
   }
 
@@ -725,7 +753,6 @@
     var editing = ui.sheet.mode === 'edit';
     var isProduct = job.mode === 'product';
     var quick = db.customers.slice(0, 6);
-    var qty = num(job.qty) || 1;
 
     var html = '<div class="sheet-back"><div class="sheet">';
     html += '<div class="grabber"></div>';
@@ -741,27 +768,24 @@
       html += '</div>';
     }
 
-    html += '<div class="grid">';
     html += '<label class="field"><span class="label">السيلز</span><input type="text" id="f-sales" value="' + esc(ui.sheet.sales) + '" placeholder="اسم السيلز"></label>';
-    html += '<label class="field"><span class="label">الكمية</span><input type="text" inputmode="numeric" autocomplete="off" id="f-qty" value="' + esc(job.qty) + '" placeholder="1"></label>';
-    html += '<label class="field full"><span class="label">الشغل</span><input type="text" id="f-title" value="' + esc(job.title) + '" placeholder="مثال: رول أب لمعرض"></label>';
-    html += '</div>';
+    html += '<label class="field"><span class="label">الشغل عبارة عن إيه</span><input type="text" id="f-title" value="' + esc(job.title) + '" placeholder="مثال: رول أب لمعرض"></label>';
 
-    html += '<div class="chips" id="jobModes">';
+    html += '<div class="field"><span class="label">النوع</span><div class="chips" id="jobModes">';
     html += '<button type="button" class="tag' + (!isProduct ? ' on' : '') + '" data-jmode="material">بالمتر</button>';
     html += '<button type="button" class="tag' + (isProduct ? ' on' : '') + '" data-jmode="product">منتج جاهز</button>';
-    html += '</div>';
+    html += '</div></div>';
 
     if (isProduct) {
-      html += '<div class="chips" id="jproducts">';
+      html += '<div class="field"><span class="label">المنتج</span><div class="chips" id="jproducts">';
       db.products.forEach(function (item) {
         if (!String(item.name).trim()) return;
         html += '<button type="button" class="tag' + (item.id === job.productId ? ' on' : '') + '" data-jprod="' + item.id + '">' + esc(item.name) + '</button>';
       });
-      html += '</div>';
+      html += '</div></div>';
       html += '<div class="grid">';
-      html += '<label class="field"><span class="label">المقاس (سم)</span><input type="text" id="f-size" value="' + esc(job.size) + '" placeholder="85×200"></label>';
-      html += '<label class="field"><span class="label">السعر (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-price" value="' + esc(job.price) + '" placeholder="اختياري"><span class="hint" id="f-pricehint"></span></label>';
+      html += '<label class="field"><span class="label">الكمية</span><input type="text" inputmode="numeric" autocomplete="off" id="f-qty" value="' + esc(job.qty) + '" placeholder="1"></label>';
+      html += '<div class="field"><span class="label">سعر القطعة</span><p class="m2-line" id="f-unitline"></p></div>';
       html += '</div>';
     } else {
       html += '<div class="field"><span class="label">الخامة</span><div class="chips" id="materials">';
@@ -773,8 +797,9 @@
       html += '</div><input type="text" id="f-material" value="' + esc(job.material) + '" placeholder="أو اكتب الخامة"></div>';
       html += '<div class="grid">';
       html += '<label class="field"><span class="label">المقاس (سم)</span><input type="text" id="f-size" value="' + esc(job.size) + '" placeholder="85×200"></label>';
-      html += '<label class="field"><span class="label">السعر (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-price" value="' + esc(job.price) + '" placeholder="اختياري"><span class="hint" id="f-pricehint"></span></label>';
+      html += '<label class="field"><span class="label">الكمية</span><input type="text" inputmode="numeric" autocomplete="off" id="f-qty" value="' + esc(job.qty) + '" placeholder="1"></label>';
       html += '</div>';
+      html += '<div class="field"><span class="label">سعر المتر</span><p class="m2-line" id="f-unitline"></p></div>';
     }
 
     html += '<div class="field"><span class="label">إضافات (اختياري)</span><div class="chips" id="jfinishes">';
@@ -787,20 +812,28 @@
     });
     html += '</div></div>';
 
-    html += '<div class="field"><span class="label">الحساب</span><p class="m2-line" id="f-m2"></p></div>';
+    html += '<div class="grid">';
+    html += '<label class="field"><span class="label">الإجمالي (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-price" value="' + esc(job.price) + '" placeholder="0"><span class="hint" id="f-pricehint"></span></label>';
+    html += '<label class="field"><span class="label">خصم (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-discount" value="' + esc(job.discount) + '" placeholder="0"></label>';
+    html += '</div>';
+
+    html += '<div class="grid">';
+    html += '<label class="field"><span class="label">المدفوع (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-paid" value="' + esc(job.paid) + '" placeholder="0"></label>';
+    html += '<div class="field"><span class="label">المتبقي</span><p class="m2-line" id="f-remaining">—</p></div>';
+    html += '</div>';
 
     html += '<div class="grid">';
     html += '<label class="field"><span class="label">تاريخ البدء</span><input type="date" id="f-start" value="' + esc(job.start) + '"></label>';
     html += '<label class="field"><span class="label">الديدلاين</span><input type="date" id="f-deadline" value="' + esc(job.deadline) + '"></label>';
     html += '</div>';
 
-    html += '<label class="field"><span class="label">ملاحظات</span><input type="text" id="f-note" value="' + esc(job.note) + '" placeholder="أي تفاصيل تفتكرها"></label>';
-
     html += '<div class="field"><span class="label">الحالة</span><div class="chips" id="statuses">';
     STATUSES.forEach(function (s) {
       html += '<button type="button" class="tag' + (job.status === s.key ? ' on' : '') + '" data-status="' + s.key + '">' + esc(s.label) + '</button>';
     });
     html += '</div></div>';
+
+    html += '<label class="field"><span class="label">ملاحظات</span><input type="text" id="f-note" value="' + esc(job.note) + '" placeholder="أي تفاصيل تفتكرها"></label>';
 
     html += '<p class="err" id="formErr" hidden></p>';
     html += '</div>';
@@ -868,7 +901,7 @@
         var product = productOf(jp.getAttribute('data-jprod'));
         job.productId = product ? product.id : '';
         job.productName = product ? product.name : '';
-        if (product && product.size) job.size = product.size;
+        job.size = '';
         ui.priceTouched = false;
         renderSheet();
         return;
@@ -899,33 +932,42 @@
   function updateSheetTotals() {
     if (!ui.sheet) return;
     var job = ui.sheet.job;
-    var node = document.getElementById('f-m2');
+    var node = document.getElementById('f-unitline');
     if (!node) return;
     var sizeInput = document.getElementById('f-size');
     var qtyInput = document.getElementById('f-qty');
     var priceInput = document.getElementById('f-price');
+    var discountInput = document.getElementById('f-discount');
+    var paidInput = document.getElementById('f-paid');
     var hint = document.getElementById('f-pricehint');
+    var remainingNode = document.getElementById('f-remaining');
 
     var qty = num(qtyInput.value) || 1;
-    var area = areaOf(sizeInput.value, qty);
+    var area = sizeInput ? areaOf(sizeInput.value, qty) : 0;
     var base = 0;
+    var unitText = '';
     var hintText = '';
 
     if (job.mode === 'product') {
       var product = productOf(job.productId);
       if (product && num(product.price) > 0) {
         base = num(product.price) * qty;
-        hintText = money(num(product.price)) + ' ج.م للقطعة × ' + qty + ' = ' + money(base) + ' ج.م';
+        unitText = money(num(product.price)) + ' ج.م × ' + qty + ' قطعة';
+        hintText = 'سعر القطعة ' + money(num(product.price)) + ' ج.م × ' + qty;
       } else {
-        hintText = 'اختار منتج بسعر من تاب الأسعار، أو اكتب السعر بإيدك.';
+        unitText = 'اختار منتج بسعر من تاب الأسعار';
+        hintText = 'مفيش سعر للمنتج ده. حطّه من تاب الأسعار.';
       }
     } else {
       var matInput = document.getElementById('f-material');
       var unitPrice = priceOf(matInput ? matInput.value : '');
       base = area * unitPrice;
+      unitText = unitPrice > 0
+        ? money(unitPrice) + ' ج.م للمتر × ' + fmt(area) + ' م²'
+        : 'مفيش سعر متر للخامة دي';
       hintText = unitPrice > 0
-        ? 'سعر المتر: ' + fmt(unitPrice) + ' ج.م × ' + fmt(area) + ' م²'
-        : 'مفيش سعر متر للخامة دي. حطّه من تاب الأسعار.';
+        ? 'سعر المتر ' + money(unitPrice) + ' ج.م × ' + fmt(area) + ' م²'
+        : 'حطّ سعر المتر من تاب الأسعار.';
     }
 
     var finTotal = job.finish.reduce(function (sum, f) { return sum + num(f.price) * qty; }, 0);
@@ -935,14 +977,31 @@
       priceInput.value = auto > 0 ? String(auto) : '';
     }
 
-    var shown = num(priceInput ? priceInput.value : '');
-    var parts = [];
-    if (area > 0) parts.push(fmt(area) + ' م²');
-    if (shown > 0) parts.push(money(shown) + ' ج.م');
-    node.textContent = parts.length ? parts.join(' · ') : 'اختار النوع والمقاس والكمية';
+    node.textContent = unitText;
+
+    var total = num(priceInput ? priceInput.value : '');
+    var discount = num(discountInput ? discountInput.value : '');
+    var paid = num(paidInput ? paidInput.value : '');
+    var remaining = total - discount - paid;
 
     if (hint) {
       hint.textContent = hintText + (finTotal > 0 ? ' + إضافات ' + money(finTotal) + ' ج.م' : '') + (ui.priceTouched ? ' — السعر اللي كتبته هو المعتمد.' : '');
+    }
+
+    if (remainingNode) {
+      if (total <= 0) {
+        remainingNode.textContent = '—';
+        remainingNode.className = 'm2-line';
+      } else if (remaining > 0) {
+        remainingNode.textContent = money(remaining) + ' ج.م';
+        remainingNode.className = 'm2-line owed';
+      } else if (remaining === 0) {
+        remainingNode.textContent = 'خلص';
+        remainingNode.className = 'm2-line owed done';
+      } else {
+        remainingNode.textContent = 'دفع زيادة ' + money(Math.abs(remaining)) + ' ج.م';
+        remainingNode.className = 'm2-line owed done';
+      }
     }
   }
 
@@ -972,21 +1031,25 @@
 
     job.customerId = customer.id;
     job.title = document.getElementById('f-title').value.trim();
-    job.size = document.getElementById('f-size').value.trim();
     job.qty = document.getElementById('f-qty').value.trim();
     job.note = document.getElementById('f-note').value.trim();
     job.start = document.getElementById('f-start').value;
     job.deadline = document.getElementById('f-deadline').value;
     job.price = document.getElementById('f-price').value.trim();
-    if (job.mode === 'material' && document.getElementById('f-material')) {
-      job.material = document.getElementById('f-material').value.trim();
-    }
-    if (job.mode === 'product') {
-      var product = productOf(job.productId);
-      job.productName = product ? product.name : job.productName;
-    } else {
+    job.discount = document.getElementById('f-discount').value.trim();
+    job.paid = document.getElementById('f-paid').value.trim();
+    if (job.mode === 'material') {
+      var sizeEl = document.getElementById('f-size');
+      var matEl = document.getElementById('f-material');
+      job.size = sizeEl ? sizeEl.value.trim() : '';
+      job.material = matEl ? matEl.value.trim() : '';
       job.productId = '';
       job.productName = '';
+    } else {
+      job.size = '';
+      job.material = '';
+      var product = productOf(job.productId);
+      job.productName = product ? product.name : job.productName;
     }
     job.updatedAt = Date.now();
 
@@ -1003,6 +1066,7 @@
     render();
     toast('اتحفظ');
   }
+
   /* ---------- الحفظ التلقائي ---------- */
 
   var saveTimer = null;
