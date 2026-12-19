@@ -5,7 +5,7 @@
   'use strict';
 
   var KEY = 'hamdyprint.v1';
-  var BUILD = '13';
+  var BUILD = '14';
 
   var STATUSES = [
     { key: 'new', label: 'جديد', tone: 'grey' },
@@ -438,10 +438,10 @@
   /* ---------- حالة الواجهة ---------- */
 
   var ui = {
-    tab: 'today',
+    tab: 'board',
     sheet: null,
     query: '',
-    boardStatus: 'work',
+    boardStatus: 'all',
     boardFilter: 'all',
     customer: null,
     priceTouched: false,
@@ -532,10 +532,23 @@
       if (job.status === 'cancel') counts.done += 1;
     });
 
-    var html = '<div class="section-head"><h2>الشغل</h2><span class="count">' + db.jobs.length + ' شغلانة</span></div>';
+    var now = new Date();
+    var openJobs = db.jobs.filter(isOpen);
+    var lateJobs = openJobs.filter(function (job) { var d = daysLeft(job.due); return d !== null && d < 0; });
+    var todayJobs = openJobs.filter(function (job) { return daysLeft(job.due) === 0; });
+    var readyJobs = db.jobs.filter(function (job) { return job.status === 'ready'; });
+
+    var html = '<div class="today-head"><p class="today-date">' + WEEKDAYS[now.getDay()] + ' ' + fmtDate(todayISO()) + '</p><h2>الشغل</h2></div>';
+    html += '<div class="stats">';
+    html += '<button type="button" class="stat' + (lateJobs.length ? ' alert' : '') + '" data-act="go-board" data-filter="late"><b>' + lateJobs.length + '</b><span>متأخر</span></button>';
+    html += '<button type="button" class="stat" data-act="go-board" data-filter="today"><b>' + todayJobs.length + '</b><span>النهارده</span></button>';
+    html += '<button type="button" class="stat" data-act="go-board" data-status="ready"><b>' + readyJobs.length + '</b><span>جاهز للتسليم</span></button>';
+    html += '</div>';
+    html += '<div class="section-head"><h2>كل الشغل</h2><span class="count">' + db.jobs.length + ' شغلانة</span></div>';
     html += '<input type="search" id="q" placeholder="ابحث بالعميل أو الموبايل أو رقم الشغل" value="' + esc(ui.query) + '">';
 
     html += '<div class="chips" id="boardStatus">';
+    html += '<button type="button" class="tag' + (ui.boardStatus === 'all' ? ' on' : '') + '" data-status="all">الكل <b>' + db.jobs.length + '</b></button>';
     STATUSES.forEach(function (s) {
       html += '<button type="button" class="tag' + (ui.boardStatus === s.key ? ' on' : '') + '" data-status="' + s.key + '">' + s.label + ' <b>' + (counts[s.key] || 0) + '</b></button>';
     });
@@ -575,8 +588,10 @@
     if (!box) return;
     var term = ui.query.trim().toLowerCase();
     var jobs = db.jobs.filter(function (job) {
-      if (ui.boardStatus === 'done') { if (job.status !== 'done' && job.status !== 'cancel') return false; }
-      else if (job.status !== ui.boardStatus) return false;
+      if (ui.boardStatus !== 'all') {
+        if (ui.boardStatus === 'done') { if (job.status !== 'done' && job.status !== 'cancel') return false; }
+        else if (job.status !== ui.boardStatus) return false;
+      }
       var d = daysLeft(job.due);
       if (ui.boardFilter === 'late' && !(d !== null && d < 0)) return false;
       if (ui.boardFilter === 'today' && d !== 0) return false;
@@ -680,23 +695,29 @@
   function renderMoney() {
     var owing = db.jobs.filter(function (job) { return job.status !== 'cancel' && jobBalance(job) > 0; })
       .sort(function (a, b) { return jobBalance(b) - jobBalance(a); });
+    var rows = db.jobs.filter(function (job) { return job.status !== 'cancel'; })
+      .sort(function (a, b) { return jobBalance(b) - jobBalance(a); });
     var total = owing.reduce(function (sum, job) { return sum + jobBalance(job); }, 0);
     var collected = db.jobs.reduce(function (sum, job) { return job.status === 'cancel' ? sum : sum + num(job.discount) + jobPaid(job); }, 0);
 
     var html = '<div class="section-head"><h2>الفلوس</h2><span class="count">' + owing.length + ' شغل عليه باقي</span></div>';
     html += '<div class="money-hero"><p class="k">إجمالي الباقي ليّا</p><p class="v">' + money(total) + ' ج.م</p><p class="sub">اتحصّل قبل كده ' + money(collected) + ' ج.م</p></div>';
 
-    if (!owing.length) {
-      html += '<div class="empty"><p class="t">مفيش حد عليه باقي</p><p class="d">كل الشغل متحصّل.</p></div>';
+    if (!rows.length) {
+      html += '<div class="empty"><p class="t">مفيش شغل متسجل</p><p class="d">سجّل شغلانة من «+».</p></div>';
     } else {
       html += '<div class="stack">';
-      owing.forEach(function (job) {
+      rows.forEach(function (job) {
         var status = statusOf(job.status);
+        var paidNow = jobPaid(job);
+        var bal = jobBalance(job);
         html += '<div class="money-row">';
         html += '<div class="row-top"><span class="row-client">' + esc(customerName(job.customerId) || 'بدون اسم') + '</span><span class="chip ' + status.tone + '">' + esc(status.label) + '</span></div>';
         html += '<p class="row-meta">' + esc(job.no) + (job.desc ? ' · ' + esc(job.desc) : '') + '</p>';
-        html += '<div class="money-line"><b>' + money(jobBalance(job)) + ' ج.م</b><span>من ' + money(jobTotal(job)) + '</span></div>';
-        html += '<button type="button" class="btn primary small" data-act="collect" data-id="' + job.id + '">اتحصّلت</button>';
+        html += '<div class="money-line"><b>' + money(jobTotal(job)) + ' ج.م</b><span>الإجمالي</span></div>';
+        html += '<div class="money-line"><b>' + money(paidNow) + ' ج.م</b><span>مدفوع</span></div>';
+        html += '<div class="money-line"><b class="' + (bal > 0 ? 'owed' : 'done') + '">' + money(bal) + ' ج.م</b><span>باقي</span></div>';
+        if (bal > 0) html += '<button type="button" class="btn primary small" data-act="collect" data-id="' + job.id + '">اتحصّلت</button>';
         html += '</div>';
       });
       html += '</div>';
@@ -989,11 +1010,11 @@
     job.sales = get('f-sales');
     job.desc = get('f-desc');
     job.qty = get('f-qty');
-    job.start = get('f-start');
+    if (document.getElementById('f-start')) job.start = get('f-start');
     job.due = get('f-due');
     job.note = get('f-note');
     job.discount = get('f-discount');
-    job.deposit = get('f-deposit');
+    job.deposit = '';
     job.paid = get('f-paid');
     if (document.getElementById('f-material')) job.material = get('f-material');
     if (document.getElementById('f-w')) {
@@ -1069,9 +1090,10 @@
     if (totalNode) totalNode.textContent = shown > 0 ? money(shown) + ' ج.م' : '—';
 
     var discount = num(document.getElementById('f-discount') ? document.getElementById('f-discount').value : 0);
-    var deposit = num(document.getElementById('f-deposit') ? document.getElementById('f-deposit').value : 0);
     var paid = num(document.getElementById('f-paid') ? document.getElementById('f-paid').value : 0);
-    var balance = shown - discount - deposit - paid;
+    var balance = shown - discount - paid;
+    var grandNode = document.getElementById('grand-line');
+    if (grandNode) grandNode.textContent = shown > 0 ? money(shown) + ' ج.م' : '—';
     var balanceNode = document.getElementById('balance-line');
     if (balanceNode) {
       if (shown <= 0) {
@@ -1127,7 +1149,7 @@
     });
     html += '</div><input type="text" id="f-desc" aria-label="وصف الشغل" value="' + esc(job.desc) + '" placeholder="وصف الشغل" autocomplete="off"></div>';
 
-    html += '<div class="field"><span class="label">النوع</span><div class="chips" id="jobModes">';
+    html += '<div class="field"><span class="label">بالمتر ولا منتج جاهز</span><div class="chips" id="jobModes">';
     html += '<button type="button" class="tag' + (!isProduct ? ' on' : '') + '" data-jmode="material">بالمتر</button>';
     html += '<button type="button" class="tag' + (isProduct ? ' on' : '') + '" data-jmode="product">منتج جاهز</button>';
     html += '</div></div>';
@@ -1151,7 +1173,21 @@
       html += '<label class="field"><span class="label">الارتفاع</span><input type="text" inputmode="decimal" autocomplete="off" id="f-h" aria-label="الارتفاع" value="' + esc(size.h) + '" placeholder="0"></label>';
       html += '<label class="field"><span class="label">الكمية</span><input type="text" inputmode="numeric" autocomplete="off" id="f-qty" aria-label="الكمية" value="' + esc(job.qty) + '" placeholder="1"></label>';
       html += '</div></div>';
+    }
 
+    html += '<div class="grid">';
+    if (!isProduct) html += '<div class="field"><span class="label">الأمتار</span><p class="m2-line" id="area-line">—</p></div>';
+    html += '<div class="field"><span class="label">السعر</span><p class="m2-line" id="total-line" style="font-size:19px">—</p></div>';
+    html += '</div>';
+    html += '<p class="hint" id="rate-line"></p>';
+    if (ui.priceTouched) {
+      html += '<div class="grid"><label class="field"><span class="label">السعر بإيدك (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-price" aria-label="السعر" value="' + esc(job.price) + '" placeholder="0"></label>';
+      html += '<div class="field"><span class="label"> </span><button type="button" class="btn ghost" data-act="price-auto">رجّع للحساب</button></div></div>';
+    } else {
+      html += '<div class="actions"><button type="button" class="btn ghost small" data-act="price-edit">تعديل السعر</button></div>';
+    }
+
+    if (!isProduct) {
       html += '<div class="field"><span class="label">الخامة</span><div class="chips" id="materials">';
       db.prices.forEach(function (item) {
         var name = str(item.name).trim();
@@ -1171,40 +1207,14 @@
     });
     html += '</div></div>';
 
-    if (!isProduct) {
-      html += '<div class="grid"><div class="field"><span class="label">المساحة</span><p class="m2-line" id="area-line">—</p></div>';
-      html += '<div class="field"><span class="label">السعر</span><p class="m2-line" id="total-line">—</p></div></div>';
-    } else {
-      html += '<div class="field"><span class="label">السعر</span><p class="m2-line" id="total-line">—</p></div>';
-    }
-
-    html += '<div class="field"><span class="label">طريقة الحساب</span><p class="hint" id="rate-line"></p>';
-    if (ui.priceTouched) {
-      html += '<div class="grid"><label class="field"><span class="label">السعر بإيدك (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-price" aria-label="السعر" value="' + esc(job.price) + '" placeholder="0"></label>';
-      html += '<div class="field"><span class="label"> </span><button type="button" class="btn ghost" data-act="price-auto">رجّع للحساب</button></div></div>';
-    } else {
-      html += '<div class="actions"><button type="button" class="btn ghost small" data-act="price-edit">تعديل السعر</button></div>';
-    }
-    html += '</div>';
-
-    html += '<div class="grid three">';
-    html += '<label class="field"><span class="label">عربون</span><input type="text" inputmode="numeric" autocomplete="off" id="f-deposit" aria-label="عربون" value="' + esc(job.deposit) + '" placeholder="0"></label>';
-    html += '<label class="field"><span class="label">مدفوع</span><input type="text" inputmode="numeric" autocomplete="off" id="f-paid" aria-label="مدفوع" value="' + esc(job.paid) + '" placeholder="0"></label>';
-    html += '<label class="field"><span class="label">خصم</span><input type="text" inputmode="numeric" autocomplete="off" id="f-discount" aria-label="خصم" value="' + esc(job.discount) + '" placeholder="0"></label>';
-    html += '</div>';
-
-    html += '<div class="field"><span class="label">الباقي</span><p class="m2-line" id="balance-line">—</p></div>';
-
-    html += '<div class="grid">';
-    html += '<label class="field"><span class="label">تاريخ البدء</span><input type="date" id="f-start" aria-label="تاريخ البدء" value="' + esc(job.start) + '"></label>';
-    html += '<label class="field"><span class="label">ميعاد التسليم</span><input type="date" id="f-due" aria-label="ميعاد التسليم" value="' + esc(job.due) + '"></label>';
-    html += '</div>';
+    html += '<div class="field"><span class="label">ميعاد التسليم</span>';
+    html += '<input type="date" id="f-due" aria-label="ميعاد التسليم" value="' + esc(job.due) + '">';
     html += '<div class="chips small" id="dueQuick">';
     html += '<button type="button" class="tag" data-due="today">النهارده</button>';
     html += '<button type="button" class="tag" data-due="tomorrow">بكره</button>';
     html += '<button type="button" class="tag" data-due="2">بعد يومين</button>';
     html += '<button type="button" class="tag" data-due="none">من غير ميعاد</button>';
-    html += '</div>';
+    html += '</div></div>';
 
     html += '<label class="field"><span class="label">ملاحظات</span><input type="text" id="f-note" aria-label="ملاحظات" value="' + esc(job.note) + '" placeholder="أي تفاصيل تفتكرها"></label>';
 
@@ -1215,6 +1225,15 @@
     if (job.photo) html += '<button type="button" class="btn ghost" data-act="photo-clear">امسح الصورة</button>';
     html += '</div>';
     html += '<input type="file" id="f-photo" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
+    html += '</div>';
+
+    html += '<div class="card">';
+    html += '<div class="field"><span class="label">الإجمالي</span><p class="m2-line" id="grand-line">—</p></div>';
+    html += '<div class="grid">';
+    html += '<label class="field"><span class="label">خصم</span><input type="text" inputmode="numeric" autocomplete="off" id="f-discount" aria-label="خصم" value="' + esc(job.discount) + '" placeholder="0"></label>';
+    html += '<label class="field"><span class="label">المدفوع</span><input type="text" inputmode="numeric" autocomplete="off" id="f-paid" aria-label="مدفوع" value="' + esc(paidValue(job)) + '" placeholder="0"></label>';
+    html += '</div>';
+    html += '<div class="field"><span class="label">المتبقي</span><p class="m2-line" id="balance-line">—</p></div>';
     html += '</div>';
 
     html += '<div class="field"><span class="label">الحالة</span><div class="chips" id="statuses">';
@@ -1257,11 +1276,29 @@
   }
 
   function refreshBalanceGuess() {
-    var shown = num(document.getElementById('f-price') ? document.getElementById('f-price').value : 0);
+    var priceInput = document.getElementById('f-price');
+    var shown = ui.priceTouched && priceInput ? num(priceInput.value) : 0;
+    if (!shown) {
+      var job = ui.sheet ? ui.sheet.job : {};
+      var draft = draftFromDom();
+      var qty = num(draft.qty) || 1;
+      var area = job.mode === 'product' ? 0 : areaOf(draft.size, qty, draft.unit);
+      var base = job.mode === 'product'
+        ? (productOf(job.productId) ? num(productOf(job.productId).price) * qty : 0)
+        : area * priceOf(draft.material);
+      var finTotal = (job.finish || []).reduce(function (sum, f) { return sum + num(f.price) * qty; }, 0);
+      shown = Math.round(base + finTotal);
+      var min = num(db.minCharge);
+      if (shown > 0 && min > 0 && shown < min) shown = min;
+    }
     var discount = num(document.getElementById('f-discount') ? document.getElementById('f-discount').value : 0);
-    var deposit = num(document.getElementById('f-deposit') ? document.getElementById('f-deposit').value : 0);
     var paid = num(document.getElementById('f-paid') ? document.getElementById('f-paid').value : 0);
-    return shown - discount - deposit - paid;
+    return shown - discount - paid;
+  }
+
+  function paidValue(job) {
+    var v = num(job.paid) + num(job.deposit);
+    return v > 0 ? String(v) : '';
   }
   /* ---------- أحداث كارت الشغل ---------- */
 
@@ -1883,17 +1920,16 @@
       buttons[i].classList.toggle('on', buttons[i].getAttribute('data-tab') === tab);
     }
     if (sub) {
-      sub.textContent = tab === 'today' ? 'شغل النهارده' : tab === 'board' ? 'كل الشغل' : tab === 'calc' ? 'أمتار وسعر' : tab === 'customers' ? 'العملاء' : 'الفلوس';
+      sub.textContent = tab === 'board' ? 'كل الشغل' : tab === 'calc' ? 'أمتار وسعر' : tab === 'customers' ? 'العملاء' : 'الفلوس';
     }
     render();
   }
 
   function render() {
-    if (ui.tab === 'board') renderBoard();
-    else if (ui.tab === 'calc') renderCalc();
+    if (ui.tab === 'calc') renderCalc();
     else if (ui.tab === 'customers') renderCustomers();
     else if (ui.tab === 'money') renderMoney();
-    else renderToday();
+    else renderBoard();
     window.scrollTo(0, 0);
   }
 
@@ -1929,7 +1965,9 @@
     window.visualViewport.addEventListener('scroll', syncCalcBar);
   }
 
-  setTab('today');
+  var todayTab = tabbar.querySelector('[data-tab="today"]');
+  if (todayTab && todayTab.parentNode) todayTab.parentNode.removeChild(todayTab);
+  setTab('board');
 
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller;
