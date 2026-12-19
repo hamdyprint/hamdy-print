@@ -5,7 +5,7 @@
   'use strict';
 
   var KEY = 'hamdyprint.v1';
-  var BUILD = '4';
+  var BUILD = '5';
 
   var STATUSES = [
     { key: 'new', label: 'جديد', tone: 'grey' },
@@ -395,6 +395,20 @@
     html += '<div class="calc-bar"><div class="calc-bar-left"><span class="k">الإجمالي</span><b id="calcBarTotal">0 م²</b></div><span class="calc-bar-pieces" id="calcBarPieces">0 قطعة</span></div>';
     view.innerHTML = html;
     updateCalc();
+    syncCalcBar();
+  }
+
+  function syncCalcBar() {
+    var bar = document.querySelector('.calc-bar');
+    if (!bar) return;
+    var vv = window.visualViewport;
+    var gap = 0;
+    if (vv) gap = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+    if (gap > 60) {
+      bar.style.bottom = gap + 'px';
+    } else {
+      bar.style.bottom = '';
+    }
   }
 
   function updateCalc() {
@@ -818,6 +832,12 @@
   }
 
   render();
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncCalcBar);
+    window.visualViewport.addEventListener('scroll', syncCalcBar);
+  }
+  window.addEventListener('orientationchange', syncCalcBar);
 
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller;
