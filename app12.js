@@ -5,7 +5,7 @@
   'use strict';
 
   var KEY = 'hamdyprint.v1';
-  var BUILD = '10';
+  var BUILD = '13';
 
   var STATUSES = [
     { key: 'new', label: 'جديد', tone: 'grey' },
@@ -1940,7 +1940,7 @@
       window.location.reload();
     });
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw12.js').then(function (reg) {
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
         if (reg && reg.update) reg.update();
       }).catch(function () {});
     });
