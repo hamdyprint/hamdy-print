@@ -138,8 +138,16 @@
     return job.status !== 'done' && job.status !== 'cancel';
   }
 
+  function normalizeDigits(value) {
+    return String(value == null ? '' : value)
+      .replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+      .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); })
+      .replace(/[\u066B\u060C]/g, '.')
+      .replace(/[\u066C]/g, '');
+  }
+
   function num(value) {
-    var n = parseFloat(String(value == null ? '' : value).replace(',', '.'));
+    var n = parseFloat(normalizeDigits(value).replace(',', '.'));
     return isFinite(n) ? n : 0;
   }
 
@@ -368,19 +376,22 @@
     html += '<div class="card" id="calcBox">';
     rows.forEach(function (row, index) {
       html += '<div class="calc-row" data-row="' + row.id + '">';
-      html += '<label class="field"><span class="label">العرض</span><input type="number" inputmode="decimal" data-k="w" value="' + esc(row.w) + '" placeholder="0"></label>';
-      html += '<label class="field"><span class="label">الطول</span><input type="number" inputmode="decimal" data-k="h" value="' + esc(row.h) + '" placeholder="0"></label>';
-      html += '<label class="field"><span class="label">العدد</span><input type="number" inputmode="numeric" data-k="qty" value="' + esc(row.qty) + '" placeholder="1"></label>';
+      html += '<label class="field"><span class="label">العرض</span><input type="text" inputmode="decimal" autocomplete="off" data-k="w" value="' + esc(row.w) + '" placeholder="0"></label>';
+      html += '<label class="field"><span class="label">الطول</span><input type="text" inputmode="decimal" autocomplete="off" data-k="h" value="' + esc(row.h) + '" placeholder="0"></label>';
+      html += '<label class="field"><span class="label">العدد</span><input type="text" inputmode="numeric" autocomplete="off" data-k="qty" value="' + esc(row.qty) + '" placeholder="1"></label>';
       html += '<button type="button" class="row-del" data-act="row-del" data-id="' + row.id + '" aria-label="امسح المقاس">×</button>';
       html += '<p class="row-m2" data-m2="' + row.id + '"></p>';
       html += '</div>';
     });
     html += '<div class="actions" style="margin-top:14px">';
+    html += '<button type="button" class="btn primary" data-act="calc-run">احسب</button>';
     html += '<button type="button" class="btn" data-act="row-add">أضف مقاس تاني</button>';
     html += '<button type="button" class="btn ghost" data-act="calc-clear">مسح الكل</button>';
     html += '</div>';
     html += '<div class="total"><div><p class="k">الإجمالي</p><p class="v" id="calcTotal">0 م²</p></div><p class="pieces" id="calcPieces"></p></div>';
     html += '</div>';
+    html += '<div class="calc-spacer"></div>';
+    html += '<div class="calc-bar"><div class="calc-bar-left"><span class="k">الإجمالي</span><b id="calcBarTotal">0 م²</b></div><span class="calc-bar-pieces" id="calcBarPieces">0 قطعة</span></div>';
     view.innerHTML = html;
     updateCalc();
   }
@@ -397,8 +408,13 @@
     });
     var totalNode = document.getElementById('calcTotal');
     var piecesNode = document.getElementById('calcPieces');
+    var barTotal = document.getElementById('calcBarTotal');
+    var barPieces = document.getElementById('calcBarPieces');
     if (totalNode) totalNode.textContent = fmt(total) + ' م²';
     if (piecesNode) piecesNode.textContent = pieces + ' قطعة';
+    if (barTotal) barTotal.textContent = fmt(total) + ' م²';
+    if (barPieces) barPieces.textContent = pieces + ' قطعة';
+    return total;
   }
 
   /* ---------- الشيت (إضافة/تعديل) ---------- */
@@ -430,7 +446,7 @@
     var client = customerName(job.customerId);
     var quick = db.customers.slice(0, 6);
 
-    var html = '<div class="sheet-back" data-act="sheet-close"><div class="sheet" data-stop="1">';
+    var html = '<div class="sheet-back"><div class="sheet" data-stop="1">';
     html += '<div class="grabber"></div>';
     html += '<div class="sheet-head"><h2>' + (editing ? 'تعديل الشغل' : 'شغلانة جديدة') + '</h2><button type="button" class="btn ghost" data-act="sheet-close">إغلاق</button></div>';
     html += '<div class="sheet-body" id="jobForm">';
@@ -446,10 +462,10 @@
 
     html += '<div class="grid">';
     html += '<label class="field"><span class="label">السيلز</span><input type="text" id="f-sales" value="' + esc(customerById(job.customerId) ? customerById(job.customerId).sales : '') + '" placeholder="اسم السيلز"></label>';
-    html += '<label class="field"><span class="label">الكمية</span><input type="number" inputmode="numeric" id="f-qty" value="' + esc(job.qty) + '" placeholder="عدد القطع"></label>';
+    html += '<label class="field"><span class="label">الكمية</span><input type="text" inputmode="numeric" autocomplete="off" id="f-qty" value="' + esc(job.qty) + '" placeholder="عدد القطع"></label>';
     html += '<label class="field full"><span class="label">الشغل</span><input type="text" id="f-title" value="' + esc(job.title) + '" placeholder="مثال: رول أب لمعرض"></label>';
     html += '<label class="field"><span class="label">المقاس (سم)</span><input type="text" id="f-size" value="' + esc(job.size) + '" placeholder="85×200" inputmode="text"></label>';
-    html += '<label class="field"><span class="label">السعر (ج.م)</span><input type="number" inputmode="numeric" id="f-price" value="' + esc(job.price) + '" placeholder="اختياري"></label>';
+    html += '<label class="field"><span class="label">السعر (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-price" value="' + esc(job.price) + '" placeholder="اختياري"></label>';
     html += '</div>';
 
     html += '<div class="field"><span class="label">الخامة</span><div class="chips" id="materials">';
@@ -633,8 +649,7 @@
     }
 
     if (!target) {
-      var delOutside = event.target.closest('.sheet-back');
-      if (delOutside && !event.target.closest('.sheet')) closeSheet();
+      if (event.target.classList && event.target.classList.contains('sheet-back')) closeSheet();
       return;
     }
 
@@ -701,6 +716,11 @@
       return;
     }
 
+    if (act === 'calc-run') {
+      var sum = updateCalc();
+      toast('الإجمالي ' + fmt(sum) + ' م²');
+      return;
+    }
     if (act === 'row-add') { db.calc.push(calcRow()); save(); renderCalc(); return; }
     if (act === 'calc-clear') { db.calc = [calcRow()]; save(); renderCalc(); return; }
     if (act === 'row-del') {
