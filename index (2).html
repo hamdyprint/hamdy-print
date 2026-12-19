@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>حمدي برنت</title>
+<meta name="description" content="لوحة شغل مطبعة حمدي برنت: شغل، عملاء، ديدلاين، وحاسبة أمتار.">
+<meta name="theme-color" content="#f6f2ef">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="حمدي برنت">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="styles.css?v=5">
+</head>
+<body>
+<header class="top">
+  <svg class="logo" viewBox="0 0 34 34" aria-hidden="true"><rect x="1.5" y="2.5" width="21" height="21" rx="6.5" fill="#73a89a"/><rect x="10" y="10.5" width="21" height="21" rx="6.5" fill="#2b2325"/></svg>
+  <div class="brand">
+    <h1>حمدي برنت</h1>
+    <p class="sub" id="sub"></p>
+  </div>
+</header>
+
+<main id="view"></main>
+
+<nav class="tabbar" id="tabbar">
+  <button type="button" class="tab" data-tab="jobs">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+    <span>الشغل</span>
+  </button>
+  <button type="button" class="tab" data-tab="log">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 3v4M16 3v4M4 10h16" /></svg>
+    <span>السجل</span>
+  </button>
+  <button type="button" class="tab" data-tab="calc">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01" /></svg>
+    <span>الحاسبة</span>
+  </button>
+</nav>
+
+<div id="sheet"></div>
+<script src="app.js?v=5"></script>
+</body>
+</html>
