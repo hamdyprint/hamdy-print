@@ -1,4 +1,4 @@
-const CACHE = 'hamdyprint-v7';
+const CACHE = 'hamdyprint-v8';
 const ASSETS = [
   './',
   './index.html',

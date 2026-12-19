@@ -230,7 +230,7 @@ textarea { padding: 10px 12px; line-height: 1.6; resize: vertical; }
   background: linear-gradient(var(--sand) 78%, rgba(246, 242, 239, 0));
 }
 .sheet-head h2 { margin: 0; font-size: 17px; font-weight: 700; }
-.sheet-body { display: flex; flex-direction: column; gap: 12px; }
+.sheet-body { display: flex; flex-direction: column; gap: 12px; padding-bottom: 14px; }
 .sheet-foot { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 .grabber { width: 38px; height: 4px; border-radius: 99px; background: rgba(43, 35, 37, .18); margin: 6px auto 2px; }
 
@@ -384,3 +384,21 @@ textarea { padding: 10px 12px; line-height: 1.6; resize: vertical; }
 
 .calc-price { margin: 2px 0 0; font-size: 18px; font-weight: 700; color: var(--teal-ink); }
 .calc-bar-price { font-size: 15px; font-weight: 700; color: var(--teal-ink); }
+
+/* ---------- الأسعار: خامات ومنتجات وإضافات ---------- */
+
+.price-title { margin: 20px 0 8px; font-size: 15px; font-weight: 700; }
+.card + .btn.block { margin-top: 10px; }
+
+.prod-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+.prod-row:last-child { border-bottom: 0; }
+.prod-line { display: grid; grid-template-columns: 1fr 92px auto 30px; gap: 8px; align-items: center; }
+.prod-row input { min-height: 42px; padding: 0 10px; font-size: 15px; }
+.prod-row .prod-name { font-weight: 600; }
+.prod-row .prod-price { text-align: center; font-weight: 700; }
+.prod-row .row-del { width: 30px; height: 42px; }
+.price-row .finish-val { text-align: center; font-weight: 700; }
+
+.stack { display: flex; flex-direction: column; gap: 10px; }
+
+.btn.confirm { background: var(--red); border-color: var(--red); color: #fff; }
