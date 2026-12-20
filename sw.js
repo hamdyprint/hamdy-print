@@ -1,9 +1,9 @@
-const CACHE = 'hamdyprint-v24';
+const CACHE = 'hamdyprint-v25';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
-  './app13.js',
+  './app14.js',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
