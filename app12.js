@@ -5,7 +5,7 @@
   'use strict';
 
   var KEY = 'hamdyprint.v1';
-  var BUILD = '20';
+  var BUILD = '21';
 
   var STATUSES = [
     { key: 'new', label: 'جديد', tone: 'grey' },
@@ -267,7 +267,7 @@
   }
 
   function parseSize(text) {
-    var match = str(text).match(/(\d+(?:[.,]\d+)?)\s*(?:سم)?\s*[×xX*]\s*(\d+(?:[.,]\d+)?)/);
+    var match = normalizeDigits(str(text)).match(/(\d+(?:[.,]\d+)?)\s*(?:سم)?\s*[×xX*]\s*(\d+(?:[.,]\d+)?)/);
     if (!match) return null;
     var w = num(match[1]);
     var h = num(match[2]);
@@ -462,7 +462,8 @@
       + '.jobs-table td{padding:9px 8px;border-top:1px solid #efe7e2;white-space:nowrap;color:#2b2325}'
       + '.jobs-table td.owed{color:#c0392b;font-weight:700}'
       + '.jobs-table tbody tr:active{background:#faf6f3}'
-      + '.calc-spacer{height:150px !important}';
+      + '.calc-spacer{height:150px !important}'
+      + '.select{width:100%;padding:14px 12px;border-radius:12px;border:1px solid #e6dcd6;background:#fff;font-size:15px;font-family:inherit;color:#2b2325;appearance:none;-webkit-appearance:none;text-align:right}';
     document.head.appendChild(el);
   })();
 
@@ -1038,7 +1039,8 @@
         else noticeNode.innerHTML = '';
       } else {
         var matName = str(db.calcMaterial).trim();
-        if (!matName) noticeNode.innerHTML = '<p class="hint">اختار الخامة من فوق عشان السعر يظهر.</p>';
+        if (total <= 0) noticeNode.innerHTML = '<p class="hint">اكتب العرض والارتفاع عشان السعر يظهر.</p>';
+        else if (!matName) noticeNode.innerHTML = '<p class="hint">اختار الخامة من فوق عشان السعر يظهر.</p>';
         else if (price <= 0) noticeNode.innerHTML = '<div class="card" style="margin-top:12px"><p class="hint" style="margin:0 0 10px">مفيش سعر للخامة «' + esc(matName) + '».</p><button type="button" class="btn primary small" data-act="go-prices" data-price-mat="' + esc(matName) + '">حدد السعر</button></div>';
         else noticeNode.innerHTML = '';
       }
@@ -1122,6 +1124,7 @@
     ui.sheet.client = get('f-client');
     ui.sheet.phone = get('f-phone');
     job.sales = get('f-sales');
+    if (document.getElementById('f-type')) job.type = get('f-type');
     job.desc = get('f-desc');
     job.qty = get('f-qty');
     if (document.getElementById('f-start')) job.start = get('f-start');
@@ -1132,8 +1135,8 @@
     job.paid = get('f-paid');
     if (document.getElementById('f-material')) job.material = get('f-material');
     if (document.getElementById('f-w')) {
-      var w = get('f-w').trim();
-      var h = get('f-h').trim();
+      var w = normalizeDigits(get('f-w').trim());
+      var h = normalizeDigits(get('f-h').trim());
       job.size = w && h ? w + '×' + h : '';
     }
     if (document.getElementById('f-price')) {
@@ -1212,6 +1215,8 @@
     if (cardNotice) {
       if (shown > 0) {
         cardNotice.innerHTML = '';
+      } else if (job.mode !== 'product' && !(area > 0)) {
+        cardNotice.innerHTML = '<p class="hint">اكتب العرض والارتفاع عشان السعر يظهر.</p>';
       } else if (job.mode === 'product') {
         var chosenProd = productOf(job.productId);
         cardNotice.innerHTML = chosenProd
@@ -1295,11 +1300,14 @@
     db.salesNames.forEach(function (name) { html += '<option value="' + esc(name) + '"></option>'; });
     html += '</datalist></label>';
 
-    html += '<div class="field"><span class="label">الشغل</span><div class="chips" id="jobTypes">';
+    html += '<div class="field"><span class="label">نوع الشغل</span>';
+    html += '<select id="f-type" class="select" aria-label="نوع الشغل">';
+    html += '<option value=""' + (!job.type ? ' selected' : '') + '>اختار نوع الشغل</option>';
     TYPES.forEach(function (type) {
-      html += '<button type="button" class="tag' + (job.type === type ? ' on' : '') + '" data-type="' + esc(type) + '">' + esc(type) + '</button>';
+      html += '<option value="' + esc(type) + '"' + (job.type === type ? ' selected' : '') + '>' + esc(type) + '</option>';
     });
-    html += '</div><input type="text" id="f-desc" aria-label="وصف الشغل" value="' + esc(job.desc) + '" placeholder="وصف الشغل" autocomplete="off"></div>';
+    html += '</select>';
+    html += '<input type="text" id="f-desc" aria-label="وصف الشغل" value="' + esc(job.desc) + '" placeholder="وصف الشغل" autocomplete="off"></div>';
 
     html += '<div class="field"><span class="label">بالمتر ولا منتج جاهز</span><div class="chips" id="jobModes">';
     html += '<button type="button" class="tag' + (!isProduct ? ' on' : '') + '" data-jmode="material">بالمتر</button>';
@@ -1424,6 +1432,7 @@
     });
     form.addEventListener('change', function (event) {
       if (event.target && event.target.id === 'f-photo') handlePhoto(event.target.files);
+      if (event.target && event.target.id === 'f-type') { ui.sheet.job.type = event.target.value; }
     });
 
     refreshCard();
