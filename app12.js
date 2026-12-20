@@ -5,7 +5,7 @@
   'use strict';
 
   var KEY = 'hamdyprint.v1';
-  var BUILD = '16';
+  var BUILD = '17';
 
   var STATUSES = [
     { key: 'new', label: 'جديد', tone: 'grey' },
@@ -774,6 +774,8 @@
     html += '</div></div></div>';
     sheetHost.innerHTML = html;
     document.body.style.overflow = 'hidden';
+    var fabNode = document.getElementById('fab');
+    if (fabNode) fabNode.style.display = 'none';
   }
 
   /* ---------- الفلوس ---------- */
@@ -887,7 +889,7 @@
   function renderCalc() {
     var mode = db.calcMode === 'product' ? 'product' : 'material';
     var unit = db.calcUnit === 'm' ? 'm' : 'cm';
-    var html = '<div class="section-head"><h2>الحاسبة</h2><span class="count">أمتار وسعر</span></div>';
+    var html = '<div class="section-head"><h2>الحاسبة</h2><button type="button" class="btn ghost small" data-act="go-prices">الأسعار</button></div>';
 
     html += '<div class="chips" id="calcModes">';
     html += '<button type="button" class="tag' + (mode === 'material' ? ' on' : '') + '" data-mode="material">بالمتر</button>';
@@ -948,6 +950,7 @@
     html += '</div>';
     html += '</div>';
 
+    html += '<div id="calcNotice"></div>';
     html += '<div class="actions"><button type="button" class="btn" data-act="calc-to-job">حوّلها شغلانة</button></div>';
 
     html += '<div class="calc-spacer"></div>';
@@ -1001,7 +1004,7 @@
     var min = num(db.minCharge);
     if (price > 0 && min > 0 && price < min) price = min;
 
-    var mainText = price > 0 ? money(price) + ' ج.م' : '—';
+    var mainText = price > 0 ? money(price) + ' ج.م' : 'مفيش سعر';
     var subText = '';
     if (isProduct) {
       var selProduct = productOf(db.calcProduct);
@@ -1024,6 +1027,21 @@
     if (barPieces) barPieces.textContent = piecesText;
     if (priceNode) priceNode.textContent = subText;
     if (barPrice) barPrice.textContent = subText;
+
+    var noticeNode = document.getElementById('calcNotice');
+    if (noticeNode) {
+      if (isProduct) {
+        var chosen = productOf(db.calcProduct);
+        if (!chosen) noticeNode.innerHTML = '<p class="hint">اختار منتج من فوق عشان السعر يظهر.</p>';
+        else if (price <= 0) noticeNode.innerHTML = '<p class="hint">مفيش سعر للمنتج «' + esc(chosen.name) + '». <button type="button" class="btn ghost small" data-act="go-prices" data-prod="' + esc(chosen.id) + '">حدد السعر</button></p>';
+        else noticeNode.innerHTML = '';
+      } else {
+        var matName = str(db.calcMaterial).trim();
+        if (!matName) noticeNode.innerHTML = '<p class="hint">اختار الخامة من فوق عشان السعر يظهر.</p>';
+        else if (price <= 0) noticeNode.innerHTML = '<p class="hint">مفيش سعر للخامة «' + esc(matName) + '». <button type="button" class="btn ghost small" data-act="go-prices" data-mat="' + esc(matName) + '">حدد السعر</button></p>';
+        else noticeNode.innerHTML = '';
+      }
+    }
 
     return { total: total, price: price, pieces: pieces };
   }
@@ -1084,6 +1102,8 @@
   }
 
   function closeSheet() {
+    var fabShow = document.getElementById('fab');
+    if (fabShow) fabShow.style.display = '';
     ui.sheet = null;
     sheetHost.innerHTML = '';
     document.body.style.overflow = '';
@@ -1181,13 +1201,29 @@
 
     var shown = ui.priceTouched ? num(priceInput ? priceInput.value : 0) : computed;
     var totalNode = document.getElementById('total-line');
-    if (totalNode) totalNode.textContent = shown > 0 ? money(shown) + ' ج.م' : '—';
+    if (totalNode) totalNode.textContent = shown > 0 ? money(shown) + ' ج.م' : 'مفيش سعر';
 
     var discount = num(document.getElementById('f-discount') ? document.getElementById('f-discount').value : 0);
     var paid = num(document.getElementById('f-paid') ? document.getElementById('f-paid').value : 0);
     var balance = shown - discount - paid;
     var grandNode = document.getElementById('grand-line');
-    if (grandNode) grandNode.textContent = shown > 0 ? money(shown) + ' ج.م' : '—';
+    if (grandNode) grandNode.textContent = shown > 0 ? money(shown) + ' ج.م' : 'مفيش سعر';
+    var cardNotice = document.getElementById('cardNotice');
+    if (cardNotice) {
+      if (shown > 0) {
+        cardNotice.innerHTML = '';
+      } else if (job.mode === 'product') {
+        var chosenProd = productOf(job.productId);
+        cardNotice.innerHTML = chosenProd
+          ? '<p class="hint">مفيش سعر للمنتج «' + esc(chosenProd.name) + '». <button type="button" class="btn ghost small" data-act="go-prices" data-prod="' + esc(chosenProd.id) + '">حدد السعر</button></p>'
+          : '<p class="hint">اختار المنتج عشان السعر يظهر.</p>';
+      } else {
+        var matNameCard = str(draft.material).trim();
+        cardNotice.innerHTML = matNameCard
+          ? '<p class="hint">مفيش سعر للخامة «' + esc(matNameCard) + '». <button type="button" class="btn ghost small" data-act="go-prices" data-mat="' + esc(matNameCard) + '">حدد السعر</button></p>'
+          : '<p class="hint">اختار الخامة عشان السعر يظهر.</p>';
+      }
+    }
     var balanceNode = document.getElementById('balance-line');
     if (balanceNode) {
       if (shown <= 0) {
@@ -1296,6 +1332,7 @@
     html += '<div class="field"><span class="label">السعر</span><p class="m2-line" id="total-line" style="font-size:19px">—</p></div>';
     html += '</div>';
     html += '<p class="hint" id="rate-line"></p>';
+    html += '<div id="cardNotice"></div>';
     if (ui.priceTouched) {
       html += '<div class="grid"><label class="field"><span class="label">السعر بإيدك (ج.م)</span><input type="text" inputmode="numeric" autocomplete="off" id="f-price" aria-label="السعر" value="' + esc(job.price) + '" placeholder="0"></label>';
       html += '<div class="field"><span class="label"> </span><button type="button" class="btn ghost" data-act="price-auto">رجّع للحساب</button></div></div>';
@@ -1939,6 +1976,9 @@
         }
         break;
       }
+      case 'go-prices':
+        goPrices(actNode.getAttribute('data-mat'), actNode.getAttribute('data-prod'));
+        break;
       case 'price-add':
         db.prices.push({ id: uid('p'), name: '', price: '' });
         save();
@@ -2075,6 +2115,28 @@
 
   /* ---------- الشاشات والتشغيل ---------- */
 
+  function goPrices(material, productId) {
+    setTab('prices');
+    setTimeout(function () {
+      var target = null;
+      if (productId) {
+        var rows = document.querySelectorAll('[data-did]');
+        for (var i = 0; i < rows.length; i++) if (rows[i].getAttribute('data-did') === productId) target = rows[i];
+      } else if (material) {
+        var prows = document.querySelectorAll('[data-pid]');
+        for (var j = 0; j < prows.length; j++) {
+          var nameInput = prows[j].querySelector('.price-name');
+          if (nameInput && str(nameInput.value).trim() === str(material).trim()) target = prows[j];
+        }
+      }
+      if (target) {
+        var field = target.querySelector('.price-val') || target.querySelector('.prod-price');
+        if (target.scrollIntoView) target.scrollIntoView({ block: 'center' });
+        if (field) field.focus();
+      }
+    }, 120);
+  }
+
   function setTab(tab) {
     ui.tab = tab;
     var buttons = tabbar.querySelectorAll('[data-tab]');
@@ -2082,7 +2144,7 @@
       buttons[i].classList.toggle('on', buttons[i].getAttribute('data-tab') === tab);
     }
     if (sub) {
-      sub.textContent = tab === 'board' ? 'كل الشغل' : tab === 'calc' ? 'أمتار وسعر' : tab === 'customers' ? 'العملاء' : 'الفلوس';
+      sub.textContent = tab === 'board' ? 'كل الشغل' : tab === 'calc' ? 'أمتار وسعر' : tab === 'customers' ? 'العملاء' : tab === 'prices' ? 'أسعارك' : 'الفلوس';
     }
     render();
   }
@@ -2091,6 +2153,7 @@
     if (ui.tab === 'calc') renderCalc();
     else if (ui.tab === 'customers') renderCustomers();
     else if (ui.tab === 'money') renderMoney();
+    else if (ui.tab === 'prices') renderPrices();
     else renderBoard();
     window.scrollTo(0, 0);
   }
