@@ -4,6 +4,7 @@
   "description": "لوحة شغل مطبعة حمدي برنت: شغل، عملاء، ديدلاين، وحاسبة أمتار.",
   "lang": "ar",
   "dir": "rtl",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
